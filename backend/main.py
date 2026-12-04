@@ -1,14 +1,17 @@
 import os
-import base64
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import pandas as pd
 from google import genai
 from google.genai import types
 
-# Initialize Gemini Client
+# Initialize Gemini client (reads GEMINI_API_KEY from the environment)
 gemini_client = genai.Client() if os.getenv("GEMINI_API_KEY") else None
+
+# Models are tried in order. Override with e.g. GEMINI_MODELS="gemini-2.5-flash,gemini-2.5-pro"
+MODELS = [m.strip() for m in os.getenv("GEMINI_MODELS", "gemini-2.5-flash,gemini-2.5-pro").split(",") if m.strip()]
 
 app = FastAPI()
 
@@ -38,126 +41,124 @@ BREED_IMAGES = {
     "abyssinian": "https://images.unsplash.com/photo-1513245543132-31f507417b26?w=600&auto=format&fit=crop",
     "scottish fold": "https://images.unsplash.com/photo-1561948955-570b270e7c36?w=600&auto=format&fit=crop",
     "russian blue": "https://images.unsplash.com/photo-1548767797-d8c844163c4c?w=600&auto=format&fit=crop",
-    "birman": "https://images.unsplash.com/photo-1583795128727-6ec3642408f8?w=600&auto=format&fit=crop"
+    "birman": "https://images.unsplash.com/photo-1583795128727-6ec3642408f8?w=600&auto=format&fit=crop",
 }
 DEFAULT_CAT_IMAGE = "https://images.unsplash.com/photo-1514888286974-6c03e2ca1dba?w=600&auto=format&fit=crop"
+
+HEALTH_SYSTEM_PROMPT = (
+    "You are an expert feline veterinary triage assistant. Analyze ONLY the symptoms the owner "
+    "describes and give an answer specific to them. Never give a generic answer. "
+    "Never recommend human medications or specific drug doses (many are toxic to cats). "
+    "Use exactly these sections:\n"
+    "🚦 **Urgency:** one of Low / Medium / High / Emergency, with a one-line reason\n\n"
+    "🐾 **Likely Conditions:** 2-3 possibilities, most likely first\n\n"
+    "🔍 **Symptom Insights:** why these symptoms matter\n\n"
+    "🌿 **Supportive Home Care:** safe, practical steps\n\n"
+    "🚨 **When to See a Vet:** specific warning signs\n\n"
+    "End with one line saying this is not a diagnosis."
+)
 
 
 class SymptomInput(BaseModel):
     description: str
 
+
 class BreedChatInput(BaseModel):
     query: str
 
 
-def generate_health_advice(prompt: str) -> tuple[str, str]:
+def call_gemini(contents, system_instruction=None, temperature=0.5):
+    """Try each model in order. Raises HTTP 503 instead of returning a fake answer."""
     if not gemini_client:
-        return fallback_diagnosis(), "Local Clinical Rules (Offline Mode)"
+        raise HTTPException(status_code=503, detail="AI service is not configured (GEMINI_API_KEY missing).")
 
-    candidate_models = ["gemini-1.5-flash", "gemini-1.5-pro"]
-    for model_id in candidate_models:
+    for model_id in MODELS:
         try:
             response = gemini_client.models.generate_content(
                 model=model_id,
-                contents=prompt,
+                contents=contents,
                 config=types.GenerateContentConfig(
-                    system_instruction=(
-                        "You are an expert feline veterinary triage specialist. "
-                        "Analyze the cat owner's specific symptoms carefully and provide a unique, highly detailed response "
-                        "tailored exclusively to what they described. Format your response cleanly using these exact sections:\n"
-                        "🐾 **Likely Condition:** ...\n\n"
-                        "🔍 **Symptom Insights:** ...\n\n"
-                        "🌿 **Supportive Home Care & Remedies:** ...\n\n"
-                        "🚨 **When to See a Vet:** ..."
-                    ),
-                    temperature=0.4,
-                )
+                    system_instruction=system_instruction,
+                    temperature=temperature,
+                ),
             )
             if response.text:
-                return response.text.strip(), f"AI Health Insight ({model_id})"
+                return response.text.strip(), model_id
         except Exception as err:
             print(f"Gemini model {model_id} error: {err}")
-            continue
 
-    return fallback_diagnosis(), "Veterinary Triage Protocol"
+    raise HTTPException(status_code=503, detail="The AI service is temporarily unavailable. Please try again.")
 
 
-def fallback_diagnosis() -> str:
-    return """🐾 **Likely Condition:** Mild Lethargy / Behavioral Shift or Viral Malaise
-
-🔍 **Symptom Insights:** Cats frequently sleep more when recovering from mild infections or temperature changes.
-
-🌿 **Supportive Home Care & Remedies:**
-- Provide a quiet, warm resting area with fresh water.
-- Offer small portions of warm wet food.
-
-🚨 **When to See a Vet:** Seek immediate veterinary care if lethargy lasts >24 hours with vomiting or breathing issues."""
+def find_breed_context(query: str):
+    """Return (breed_name_or_None, text context from the CSV)."""
+    if breeds_df.empty:
+        return None, ""
+    name_col = next((c for c in breeds_df.columns if "breed" in c.lower()), breeds_df.columns[0])
+    q = query.lower()
+    mask = breeds_df[name_col].astype(str).str.lower().apply(lambda b: b in q)
+    matched = breeds_df[mask]
+    if matched.empty:
+        return None, "Known breeds: " + ", ".join(breeds_df[name_col].astype(str).head(60))
+    breed_name = str(matched.iloc[0][name_col])
+    return breed_name, matched.head(3).to_csv(index=False)
 
 
 @app.get("/")
 def home():
     return {"message": "Welcome to the Cat Health and Breed API"}
 
+
 @app.get("/api/breeds")
 def get_all_breeds():
     return breeds_df.to_dict(orient="records")
 
+
 @app.post("/api/diagnose")
 def diagnose_cat(symptoms: SymptomInput):
-    user_text = symptoms.description.strip()
+    user_text = symptoms.description.strip()[:1500]
     if not user_text:
-        return {"prediction": "Please describe your cat's symptoms.", "confidence": "None"}
+        raise HTTPException(status_code=400, detail="Please describe your cat's symptoms.")
 
-    system_prompt = f"A cat owner describes their cat's symptoms: '{user_text}'. Give a concise triage summary."
-    diagnosis_text, confidence_label = generate_health_advice(system_prompt)
-    return {"prediction": diagnosis_text, "confidence": confidence_label}
+    prompt = f"Cat owner's description of the symptoms:\n\"\"\"{user_text}\"\"\"\nGive the triage response."
+    text, model_id = call_gemini(prompt, system_instruction=HEALTH_SYSTEM_PROMPT, temperature=0.4)
+    return {"prediction": text, "confidence": f"AI Health Insight ({model_id})"}
+
 
 @app.post("/api/breed-chat")
 def breed_chat(payload: BreedChatInput):
-    user_query = payload.query.strip()
-    return {"answer": "Expert feline response generated.", "detected_breed": "Siamese", "image_url": DEFAULT_CAT_IMAGE}
+    query = payload.query.strip()[:800]
+    if not query:
+        raise HTTPException(status_code=400, detail="Please ask a question about a cat breed.")
+
+    breed, context = find_breed_context(query)
+    prompt = (
+        f"Dataset information:\n{context}\n\nQuestion: {query}\n\n"
+        "Answer helpfully and concisely. Use the dataset where relevant."
+    )
+    text, _ = call_gemini(
+        prompt,
+        system_instruction="You are a friendly cat breed expert. Keep answers accurate and under 200 words.",
+        temperature=0.6,
+    )
+    image = BREED_IMAGES.get((breed or "").lower(), DEFAULT_CAT_IMAGE)
+    return {"answer": text, "detected_breed": breed, "image_url": image}
+
 
 @app.post("/api/identify-breed-image")
 async def identify_breed_image(file: UploadFile = File(...)):
-    try:
-        contents = await file.read()
-        if not contents:
-            return {"analysis": "⚠️ Please upload a valid image file."}
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Please upload a valid image file.")
 
-        if not gemini_client:
-            return {"analysis": "⚠️ GEMINI_API_KEY is missing in backend environment variables."}
-
-        candidate_models = ["gemini-1.5-flash", "gemini-1.5-pro"]
-        response = None
-
-        for model_id in candidate_models:
-            try:
-                response = gemini_client.models.generate_content(
-                    model=model_id,
-                    contents=[
-                        types.Part.from_bytes(
-                            data=contents,
-                            mime_type=file.content_type or "image/jpeg",
-                        ),
-                        (
-                            "Analyze this image of a cat in detail and provide a structured breakdown with the following format:\n"
-                            "🐾 **Predicted Breed:** [Specific Breed Name or Mix]\n\n"
-                            "🔍 **Key Physical Features:** [Specific coat color, pattern, eye color, and facial structure visible in this exact image]\n\n"
-                            "🌿 **Care Insight:** [Tailored care, grooming, and health advice for this specific breed type]"
-                        ),
-                    ],
-                )
-                if response and response.text:
-                    break
-            except Exception as model_err:
-                print(f"Model {model_id} vision error: {model_err}")
-                continue
-
-        if response and response.text:
-            return {"analysis": response.text}
-        else:
-            return {"analysis": "⚠️ Could not generate an analysis for this image. Please try another photo or verify API model access."}
-
-    except Exception as general_err:
-        print(f"Gemini Vision Error: {str(general_err)}")
-        return {"analysis": f"⚠️ Image processing error: {str(general_err)}"}
+    parts = [
+        types.Part.from_bytes(data=contents, mime_type=file.content_type or "image/jpeg"),
+        (
+            "Analyze this image of a cat and answer in this format:\n"
+            "🐾 **Predicted Breed:** [breed or mix]\n\n"
+            "🔍 **Key Physical Features:** [coat, pattern, eye color, face shape visible in this image]\n\n"
+            "🌿 **Care Insight:** [grooming and health advice for this breed type]"
+        ),
+    ]
+    text, _ = await run_in_threadpool(call_gemini, parts, None, 0.4)
+    return {"analysis": text}
