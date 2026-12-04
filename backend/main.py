@@ -10,8 +10,11 @@ from google.genai import types
 # Initialize Gemini client (reads GEMINI_API_KEY from the environment)
 gemini_client = genai.Client() if os.getenv("GEMINI_API_KEY") else None
 
-# Models are tried in order. Override with e.g. GEMINI_MODELS="gemini-2.5-flash,gemini-2.5-pro"
-MODELS = [m.strip() for m in os.getenv("GEMINI_MODELS", "gemini-2.5-flash,gemini-2.5-pro").split(",") if m.strip()]
+# Models are tried in order. Google limits the older 2.5 models to accounts that already used them,
+# so the current models come first and 2.5 is only a last resort.
+# Override on Render with e.g. GEMINI_MODELS="gemini-3.8-flash,gemini-3.5-flash-lite"
+DEFAULT_MODELS = "gemini-3.8-flash,gemini-3.5-flash-lite,gemini-2.5-flash"
+MODELS = [m.strip() for m in os.getenv("GEMINI_MODELS", DEFAULT_MODELS).split(",") if m.strip()]
 
 app = FastAPI()
 
@@ -84,7 +87,9 @@ def call_gemini(contents, system_instruction=None, temperature=0.5):
             )
             if response.text:
                 return response.text.strip(), model_id
+            print(f"Gemini model {model_id} returned an empty response")
         except Exception as err:
+            # Full error goes to the Render logs so the real cause is visible
             print(f"Gemini model {model_id} error: {err}")
 
     raise HTTPException(status_code=503, detail="The AI service is temporarily unavailable. Please try again.")
@@ -107,6 +112,22 @@ def find_breed_context(query: str):
 @app.get("/")
 def home():
     return {"message": "Welcome to the Cat Health and Breed API"}
+
+
+@app.get("/api/ai-status")
+def ai_status():
+    """Debug helper: open /api/ai-status in your browser to see exactly why the AI is failing.
+    Delete this route once everything works."""
+    report = {"api_key_set": bool(os.getenv("GEMINI_API_KEY")), "models": {}}
+    if not gemini_client:
+        return report
+    for model_id in MODELS:
+        try:
+            r = gemini_client.models.generate_content(model=model_id, contents="Reply with the single word: ok")
+            report["models"][model_id] = f"OK: {(r.text or '').strip()[:40]}"
+        except Exception as err:
+            report["models"][model_id] = f"ERROR: {str(err)[:300]}"
+    return report
 
 
 @app.get("/api/breeds")
