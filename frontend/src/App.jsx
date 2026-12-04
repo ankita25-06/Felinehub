@@ -6,7 +6,7 @@ import BreedHub from './BreedHub';
 import CatCompanion from './CatCompanion';
 import PlayZone from './PlayZone';
 import './App.css';
-import './theme.css'; // must stay AFTER App.css so the new theme wins
+import './Theme.css'; // must stay AFTER App.css so the new theme wins
 
 const BACKEND_URL = "https://cat-website-backend.onrender.com";
 
