@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
 import { Camera, Cat, Search, Activity, X } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+
+const FALLBACK_IMG = 'https://images.unsplash.com/photo-1513360371669-4adf3dd7dff8?w=500';
 
 const breedTraits = {
   "Ragdoll": { energy: "Low 🛋️", grooming: "High ✂️", vocal: "Low 🤫", description: "Ragdolls are famously affectionate and tend to go totally limp with relaxation when you pick them up." },
@@ -12,12 +15,61 @@ const breedTraits = {
   "Persia": { energy: "Low 🛋️", grooming: "Very High ✂️", vocal: "Low 🤫", description: "Characterized by their round faces and massive coats. Sweet, docile, and prefer serene environments." }
 };
 
+// The 10 quiz questions (same questions and answers as before, just data-driven)
+const QUIZ_QUESTIONS = [
+  { field: 'home', label: '1. Your Home', options: [
+    ['apartment', 'Cozy Apartment / Studio'],
+    ['house', 'Spacious House / Yard Access'],
+  ]},
+  { field: 'timeAtHome', label: '2. Time at Home', options: [
+    ['fulltime', 'Work from Home / Always around'],
+    ['moderate', '4–8 Hours Away (Standard workday)'],
+    ['long', '8+ Hours Away (Travel / Busy schedule)'],
+  ]},
+  { field: 'reason', label: '3. Adoption Reason', options: [
+    ['companionship', 'Emotional Companionship 💖'],
+    ['vocal', 'Interactive & Vocal Buddy 🗣️'],
+    ['lowmaintenance', 'Quiet & Independent Friend 🛋️'],
+  ]},
+  { field: 'children', label: '4. Children at Home?', options: [
+    ['no', 'No Children'],
+    ['yes', 'Yes (Young Kids / Toddlers)'],
+  ]},
+  { field: 'pets', label: '5. Other Pets?', options: [
+    ['no', 'Single Pet Household'],
+    ['yes', 'Yes (Dogs or other cats)'],
+  ]},
+  { field: 'householdAgreed', label: '6. Household Members On Board?', options: [
+    ['yes', 'Yes, everyone agrees!'],
+    ['unsure', 'Still discussing'],
+  ]},
+  { field: 'vetCommitment', label: '7. Committed to Lifelong Vet Care (15–20 yrs)?', options: [
+    ['yes', 'Yes, fully committed'],
+    ['unsure', 'Uncertain about long-term'],
+  ]},
+  { field: 'financialPrepared', label: '8. Financially Prepared for Ownership Costs?', options: [
+    ['yes', 'Yes (Food, litter, vet, emergency fund)'],
+    ['budget', 'Working on a budget'],
+  ]},
+  { field: 'dailyTime', label: '9. Daily Time for Care & Attention', options: [
+    ['<1', 'Less than 1 hour / day'],
+    ['1-2', '1 to 2 hours / day'],
+    ['2+', '2+ hours / day (Active play & grooming)'],
+  ]},
+  { field: 'motivation', label: '10. Main Motivation for Adopting', options: [
+    ['cuddle', 'Quiet cuddle & relaxation partner 🛋️'],
+    ['active', 'Energetic playmate & training 🎾'],
+    ['family', 'Loving family addition 👨‍👩‍👧'],
+  ]},
+];
+
 export default function BreedHub({ backendUrl, breeds }) {
   // Vision AI State
   const [visionFile, setVisionFile] = useState(null);
   const [visionPreview, setVisionPreview] = useState(null);
   const [visionLoading, setVisionLoading] = useState(false);
   const [visionResult, setVisionResult] = useState('');
+  const [visionIsError, setVisionIsError] = useState(false);
 
   // Explorer State
   const [searchQuery, setSearchQuery] = useState('');
@@ -40,9 +92,11 @@ export default function BreedHub({ backendUrl, breeds }) {
   });
 
   const clearVisionSelection = () => {
+    if (visionPreview) URL.revokeObjectURL(visionPreview);
     setVisionFile(null);
     setVisionPreview(null);
     setVisionResult('');
+    setVisionIsError(false);
   };
 
   const handleVisionAnalyze = async (e) => {
@@ -51,6 +105,7 @@ export default function BreedHub({ backendUrl, breeds }) {
 
     setVisionLoading(true);
     setVisionResult('');
+    setVisionIsError(false);
 
     const formData = new FormData();
     formData.append('file', visionFile);
@@ -61,22 +116,26 @@ export default function BreedHub({ backendUrl, breeds }) {
         body: formData,
       });
 
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(`Server error: ${response.status}`);
+        throw new Error(data.detail || `Server error: ${response.status}`);
       }
 
-      const data = await response.json();
-      // Look for analysis, prediction, or result keys returned from FastAPI
       const resultText = data.analysis || data.prediction || data.result;
-
       if (resultText) {
         setVisionResult(resultText);
       } else {
-        setVisionResult("⚠️ Received empty response from AI model. Please try again.");
+        setVisionIsError(true);
+        setVisionResult('Received an empty response from the AI model. Please try again.');
       }
     } catch (err) {
       console.error("Vision AI error:", err);
-      setVisionResult("⚠️ Connection error or server waking up. Please wait 15 seconds and try uploading your photo again.");
+      setVisionIsError(true);
+      setVisionResult(
+        err.message === 'Failed to fetch'
+          ? 'Could not reach the server. It may be waking up, so please try again in 30 seconds.'
+          : err.message
+      );
     } finally {
       setVisionLoading(false);
     }
@@ -116,29 +175,34 @@ export default function BreedHub({ backendUrl, breeds }) {
     ? breeds.filter((b) => (b.Breed_Name || "").toLowerCase().includes(searchQuery.toLowerCase()))
     : [];
 
+  const currentQuestion = currentSlide <= 10 ? QUIZ_QUESTIONS[currentSlide - 1] : null;
+
   return (
-    <div className="animate-fade-in" style={{ paddingBottom: '3rem' }}>
+    <div className="bh-page animate-fade-in">
+
       {/* 1. Vision AI Breed Identifier */}
       <section className="card-panel">
         <h2><Camera className="title-icon" /> Vision AI Cat Breed Photo Identifier</h2>
         <p className="subtitle">Upload a photo of any cat to identify its breed and traits instantly.</p>
 
-        <div className={`vision-grid-layout ${visionResult ? 'has-result' : 'no-result'}`} style={{ marginTop: '1.5rem' }}>
+        <div className={`vision-grid-layout ${visionResult ? 'has-result' : 'no-result'}`}>
           <form onSubmit={handleVisionAnalyze} className="vision-left-col">
             <div className="file-input-container">
-              <input 
-                type="file" 
-                id="cat-photo-upload" 
-                accept="image/*" 
+              <input
+                type="file"
+                id="cat-photo-upload"
+                accept="image/*"
                 onChange={(e) => {
                   const file = e.target.files[0];
                   if (file) {
+                    if (visionPreview) URL.revokeObjectURL(visionPreview);
                     setVisionFile(file);
                     setVisionPreview(URL.createObjectURL(file));
                     setVisionResult('');
+                    setVisionIsError(false);
                   }
-                }} 
-                className="file-input-hidden" 
+                }}
+                className="file-input-hidden"
               />
               <label htmlFor="cat-photo-upload" className="custom-file-label">
                 <Camera size={18} /> Choose Cat Photo
@@ -154,16 +218,19 @@ export default function BreedHub({ backendUrl, breeds }) {
               </div>
             )}
 
-            <button type="submit" className="button" disabled={visionLoading || !visionFile} style={{ width: 'fit-content' }}>
+            <button type="submit" className="button" disabled={visionLoading || !visionFile}>
               {visionLoading ? 'Analyzing Photo...' : 'Identify Breed from Photo'}
             </button>
+            {visionLoading && (
+              <p className="hh-wait-note">The first request can take up to a minute while the server wakes up.</p>
+            )}
           </form>
 
           {visionResult && (
             <div className="vision-right-col animate-slide-up">
-              <div className="vision-result-box">
+              <div className={`vision-result-box${visionIsError ? ' is-error' : ''}`}>
                 <h3><Activity size={20} className="title-icon" /> Identification Result:</h3>
-                <p style={{ whiteSpace: 'pre-line', lineHeight: '1.6', marginTop: '10px' }}>{visionResult}</p>
+                <ReactMarkdown>{visionResult}</ReactMarkdown>
               </div>
             </div>
           )}
@@ -171,7 +238,7 @@ export default function BreedHub({ backendUrl, breeds }) {
       </section>
 
       {/* 2. Types of Breed (Explorer) */}
-      <section className="breed-section" style={{ marginTop: '2.5rem' }}>
+      <section className="breed-section">
         <div className="breed-header">
           <h2><Cat className="title-icon" /> Types of Breeds</h2>
           <div className="search-box">
@@ -185,14 +252,18 @@ export default function BreedHub({ backendUrl, breeds }) {
           </div>
         </div>
 
-        <div className="breed-grid" style={{ marginTop: '1.5rem' }}>
+        <div className="breed-grid">
           {filteredBreeds.map((breed) => (
-            <div key={breed.Folder_Name || breed.Breed_Name} className="breed-card">
+            <div
+              key={breed.Folder_Name || breed.Breed_Name}
+              className="breed-card"
+              onClick={() => setSelectedBreed(breed)}
+            >
               <div className="image-wrapper">
-                <img 
-                  src={`/${breed.Folder_Name}.jpg`} 
-                  alt={breed.Breed_Name} 
-                  onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1513360371669-4adf3dd7dff8?w=500'; }}
+                <img
+                  src={`/${breed.Folder_Name}.jpg`}
+                  alt={breed.Breed_Name}
+                  onError={(e) => { e.target.src = FALLBACK_IMG; }}
                 />
                 <div className="breed-details-overlay">
                   <h4>{breed.Breed_Name} Traits</h4>
@@ -201,7 +272,11 @@ export default function BreedHub({ backendUrl, breeds }) {
                     <li><span>Grooming:</span> {breedTraits[breed.Breed_Name]?.grooming || "Moderate 🛁"}</li>
                     <li><span>Vocal:</span> {breedTraits[breed.Breed_Name]?.vocal || "Moderate 🗣️"}</li>
                   </ul>
-                  <button className="view-more-btn" onClick={() => setSelectedBreed(breed)}>
+                  <button
+                    type="button"
+                    className="view-more-btn"
+                    onClick={(e) => { e.stopPropagation(); setSelectedBreed(breed); }}
+                  >
                     View Full Profile
                   </button>
                 </div>
@@ -215,177 +290,45 @@ export default function BreedHub({ backendUrl, breeds }) {
       </section>
 
       {/* 3. Step-by-Step Slide Quiz Wizard */}
-      <section className="card-panel" style={{ marginTop: '3rem', border: '1px dashed var(--accent)', maxWidth: '650px', marginLeft: 'auto', marginRight: 'auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-          <h3 style={{ margin: 0 }}>🏡 Do you want to adopt a cat? Let's find your purrfect match!</h3>
+      <section className="card-panel quiz-card">
+        <div className="quiz-head">
+          <h3>🏡 Do you want to adopt a cat? Let's find your purrfect match!</h3>
           {currentSlide <= 10 && (
-            <span style={{ fontSize: '0.85rem', color: 'var(--accent)', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Question {currentSlide} of 10</span>
+            <span className="quiz-count">Question {currentSlide} of 10</span>
           )}
         </div>
         <p className="subtitle">Take our quick interactive lifestyle quiz to find your ideal cat breed match.</p>
 
-        {/* Slide 1 */}
-        {currentSlide === 1 && (
-          <div className="animate-fade-in" style={{ marginTop: '1.5rem' }}>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '1.05rem' }}>1. Your Home</label>
-            <select 
-              value={quizAnswers.home} 
-              onChange={(e) => handleQuizChange('home', e.target.value)}
-              style={{ width: '100%', padding: '12px', background: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #1e293b', fontSize: '1rem' }}
-            >
-              <option value="apartment">Cozy Apartment / Studio</option>
-              <option value="house">Spacious House / Yard Access</option>
-            </select>
+        {currentSlide <= 10 && (
+          <div className="quiz-progress">
+            <span style={{ width: `${(currentSlide / 10) * 100}%` }} />
           </div>
         )}
 
-        {/* Slide 2 */}
-        {currentSlide === 2 && (
-          <div className="animate-fade-in" style={{ marginTop: '1.5rem' }}>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '1.05rem' }}>2. Time at Home</label>
-            <select 
-              value={quizAnswers.timeAtHome} 
-              onChange={(e) => handleQuizChange('timeAtHome', e.target.value)}
-              style={{ width: '100%', padding: '12px', background: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #1e293b', fontSize: '1rem' }}
+        {currentQuestion && (
+          <div className="quiz-question animate-fade-in" key={currentQuestion.field}>
+            <label htmlFor={`quiz-${currentQuestion.field}`}>{currentQuestion.label}</label>
+            <select
+              id={`quiz-${currentQuestion.field}`}
+              className="field"
+              value={quizAnswers[currentQuestion.field]}
+              onChange={(e) => handleQuizChange(currentQuestion.field, e.target.value)}
             >
-              <option value="fulltime">Work from Home / Always around</option>
-              <option value="moderate">4–8 Hours Away (Standard workday)</option>
-              <option value="long">8+ Hours Away (Travel / Busy schedule)</option>
-            </select>
-          </div>
-        )}
-
-        {/* Slide 3 */}
-        {currentSlide === 3 && (
-          <div className="animate-fade-in" style={{ marginTop: '1.5rem' }}>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '1.05rem' }}>3. Adoption Reason</label>
-            <select 
-              value={quizAnswers.reason} 
-              onChange={(e) => handleQuizChange('reason', e.target.value)}
-              style={{ width: '100%', padding: '12px', background: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #1e293b', fontSize: '1rem' }}
-            >
-              <option value="companionship">Emotional Companionship 💖</option>
-              <option value="vocal">Interactive & Vocal Buddy 🗣️</option>
-              <option value="lowmaintenance">Quiet & Independent Friend 🛋️</option>
-            </select>
-          </div>
-        )}
-
-        {/* Slide 4 */}
-        {currentSlide === 4 && (
-          <div className="animate-fade-in" style={{ marginTop: '1.5rem' }}>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '1.05rem' }}>4. Children at Home?</label>
-            <select 
-              value={quizAnswers.children} 
-              onChange={(e) => handleQuizChange('children', e.target.value)}
-              style={{ width: '100%', padding: '12px', background: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #1e293b', fontSize: '1rem' }}
-            >
-              <option value="no">No Children</option>
-              <option value="yes">Yes (Young Kids / Toddlers)</option>
-            </select>
-          </div>
-        )}
-
-        {/* Slide 5 */}
-        {currentSlide === 5 && (
-          <div className="animate-fade-in" style={{ marginTop: '1.5rem' }}>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '1.05rem' }}>5. Other Pets?</label>
-            <select 
-              value={quizAnswers.pets} 
-              onChange={(e) => handleQuizChange('pets', e.target.value)}
-              style={{ width: '100%', padding: '12px', background: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #1e293b', fontSize: '1rem' }}
-            >
-              <option value="no">Single Pet Household</option>
-              <option value="yes">Yes (Dogs or other cats)</option>
-            </select>
-          </div>
-        )}
-
-        {/* Slide 6 */}
-        {currentSlide === 6 && (
-          <div className="animate-fade-in" style={{ marginTop: '1.5rem' }}>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '1.05rem' }}>6. Household Members On Board?</label>
-            <select 
-              value={quizAnswers.householdAgreed} 
-              onChange={(e) => handleQuizChange('householdAgreed', e.target.value)}
-              style={{ width: '100%', padding: '12px', background: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #1e293b', fontSize: '1rem' }}
-            >
-              <option value="yes">Yes, everyone agrees!</option>
-              <option value="unsure">Still discussing</option>
-            </select>
-          </div>
-        )}
-
-        {/* Slide 7 */}
-        {currentSlide === 7 && (
-          <div className="animate-fade-in" style={{ marginTop: '1.5rem' }}>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '1.05rem' }}>7. Committed to Lifelong Vet Care (15–20 yrs)?</label>
-            <select 
-              value={quizAnswers.vetCommitment} 
-              onChange={(e) => handleQuizChange('vetCommitment', e.target.value)}
-              style={{ width: '100%', padding: '12px', background: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #1e293b', fontSize: '1rem' }}
-            >
-              <option value="yes">Yes, fully committed</option>
-              <option value="unsure">Uncertain about long-term</option>
-            </select>
-          </div>
-        )}
-
-        {/* Slide 8 */}
-        {currentSlide === 8 && (
-          <div className="animate-fade-in" style={{ marginTop: '1.5rem' }}>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '1.05rem' }}>8. Financially Prepared for Ownership Costs?</label>
-            <select 
-              value={quizAnswers.financialPrepared} 
-              onChange={(e) => handleQuizChange('financialPrepared', e.target.value)}
-              style={{ width: '100%', padding: '12px', background: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #1e293b', fontSize: '1rem' }}
-            >
-              <option value="yes">Yes (Food, litter, vet, emergency fund)</option>
-              <option value="budget">Working on a budget</option>
-            </select>
-          </div>
-        )}
-
-        {/* Slide 9 */}
-        {currentSlide === 9 && (
-          <div className="animate-fade-in" style={{ marginTop: '1.5rem' }}>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '1.05rem' }}>9. Daily Time for Care & Attention</label>
-            <select 
-              value={quizAnswers.dailyTime} 
-              onChange={(e) => handleQuizChange('dailyTime', e.target.value)}
-              style={{ width: '100%', padding: '12px', background: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #1e293b', fontSize: '1rem' }}
-            >
-              <option value="<1">Less than 1 hour / day</option>
-              <option value="1-2">1 to 2 hours / day</option>
-              <option value="2+">2+ hours / day (Active play & grooming)</option>
-            </select>
-          </div>
-        )}
-
-        {/* Slide 10 */}
-        {currentSlide === 10 && (
-          <div className="animate-fade-in" style={{ marginTop: '1.5rem' }}>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '1.05rem' }}>10. Main Motivation for Adopting</label>
-            <select 
-              value={quizAnswers.motivation} 
-              onChange={(e) => handleQuizChange('motivation', e.target.value)}
-              style={{ width: '100%', padding: '12px', background: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #1e293b', fontSize: '1rem' }}
-            >
-              <option value="cuddle">Quiet cuddle & relaxation partner 🛋️</option>
-              <option value="active">Energetic playmate & training 🎾</option>
-              <option value="family">Loving family addition 👨‍👩‍👧</option>
+              {currentQuestion.options.map(([value, text]) => (
+                <option key={value} value={value}>{text}</option>
+              ))}
             </select>
           </div>
         )}
 
         {/* Slide 11: Results */}
         {currentSlide === 11 && (
-          <div className="animate-slide-up" style={{ marginTop: '1.5rem', padding: '2rem', background: 'rgba(56, 189, 248, 0.1)', borderRadius: '12px', textAlign: 'center' }}>
-            <h4 style={{ color: 'var(--accent)', fontSize: '1.25rem', marginBottom: '10px' }}>✨ Your Recommended Breed Match:</h4>
-            <p style={{ fontSize: '1.15rem', fontWeight: 'bold', lineHeight: '1.6' }}>{matchedResult}</p>
-            
+          <div className="quiz-result animate-slide-up">
+            <h4>✨ Your Recommended Breed Match:</h4>
+            <p className="match">{matchedResult}</p>
+
             {quizAnswers.vetCommitment === 'yes' && quizAnswers.financialPrepared === 'yes' && (
-              <p style={{ color: '#4ade80', fontSize: '0.9rem', marginTop: '12px' }}>
+              <p className="quiz-ready">
                 ✓ Great readiness score! You meet all financial and care commitments for cat adoption.
               </p>
             )}
@@ -393,32 +336,19 @@ export default function BreedHub({ backendUrl, breeds }) {
         )}
 
         {/* Wizard Controls */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '2rem' }}>
+        <div className="quiz-controls">
           {currentSlide > 1 && currentSlide <= 10 && (
-            <button 
-              type="button" 
-              onClick={handlePrevSlide} 
-              style={{ background: 'transparent', border: '1px solid #475569', color: '#cbd5e1', padding: '8px 18px', borderRadius: '6px', cursor: 'pointer' }}
-            >
+            <button type="button" className="btn-ghost" onClick={handlePrevSlide}>
               Back
             </button>
           )}
 
           {currentSlide <= 10 ? (
-            <button 
-              type="button" 
-              onClick={handleNextSlide} 
-              className="button" 
-              style={{ marginLeft: 'auto' }}
-            >
+            <button type="button" className="button push-right" onClick={handleNextSlide}>
               {currentSlide === 10 ? 'Get My Purrfect Match!' : 'Next Question ➔'}
             </button>
           ) : (
-            <button 
-              type="button" 
-              onClick={() => setCurrentSlide(1)} 
-              style={{ background: 'transparent', border: '1px solid var(--accent)', color: 'var(--accent)', padding: '8px 18px', borderRadius: '6px', cursor: 'pointer', margin: '0 auto' }}
-            >
+            <button type="button" className="btn-ghost push-center" onClick={() => setCurrentSlide(1)}>
               Retake Quiz
             </button>
           )}
@@ -434,11 +364,17 @@ export default function BreedHub({ backendUrl, breeds }) {
             </button>
             <div className="modal-layout">
               <div className="modal-image">
-                <img src={`/${selectedBreed.Folder_Name}.jpg`} alt={selectedBreed.Breed_Name} />
+                <img
+                  src={`/${selectedBreed.Folder_Name}.jpg`}
+                  alt={selectedBreed.Breed_Name}
+                  onError={(e) => { e.target.src = FALLBACK_IMG; }}
+                />
               </div>
               <div className="modal-info">
                 <h2>{selectedBreed.Breed_Name} Profile</h2>
-                <p className="modal-description">{breedTraits[selectedBreed.Breed_Name]?.description || "No description available."}</p>
+                <p className="modal-description">
+                  {breedTraits[selectedBreed.Breed_Name]?.description || "No description available."}
+                </p>
               </div>
             </div>
           </div>

@@ -13,13 +13,6 @@ const rotatingImages = [
   "/cat-slide (9).jpeg"
 ];
 
-const URGENCY_COLORS = {
-  low: '#16a34a',
-  medium: '#d97706',
-  high: '#ea580c',
-  emergency: '#dc2626'
-};
-
 const getUrgency = (text = '') => {
   const m = text.match(/Urgency:\**\s*(Low|Medium|High|Emergency)/i);
   return m ? m[1].toLowerCase() : null;
@@ -40,7 +33,7 @@ export default function HealthHub({ backendUrl }) {
     return () => clearInterval(timer);
   }, []);
 
-  // Calorie Calculator State (Number Input)
+  // Calorie Calculator State
   const [weight, setWeight] = useState(4);
   const [activity, setActivity] = useState(1.2);
   const dailyCalories = Math.round(70 * Math.pow(weight || 0, 0.75) * activity);
@@ -111,18 +104,19 @@ export default function HealthHub({ backendUrl }) {
   const urgency = diagnosisResult ? getUrgency(diagnosisResult.prediction) : null;
 
   return (
-    <div className="animate-fade-in" style={{ paddingBottom: '3rem' }}>
+    <div className="hh-page animate-fade-in">
 
-      {/* TOP SECTION: AI Health Assistant with Pure Image Slider */}
+      {/* TOP SECTION: AI Health Assistant */}
       <section className="card-panel">
         <h2><ShieldAlert className="title-icon" /> AI Cat Health Assistant</h2>
         <p className="subtitle">Describe your cat's behavior or health changes in plain sentences.</p>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '2rem', alignItems: 'center', marginTop: '1.5rem' }}>
+        <div className="hh-assistant-grid">
 
           {/* LEFT: Input Form */}
           <form onSubmit={handleDiagnose} className="symptom-form">
             <textarea
+              className="field"
               value={symptomInput}
               onChange={(e) => setSymptomInput(e.target.value)}
               onKeyDown={(e) => {
@@ -133,60 +127,40 @@ export default function HealthHub({ backendUrl }) {
               }}
               placeholder="Type symptoms here..."
               rows={7}
-              style={{ width: '100%', background: 'rgba(147, 161, 243, 0.15)', border: '1px solid #1e293b', padding: '12px', borderRadius: '8px', color: '#fff', marginBottom: '1rem', resize: 'none' }}
             />
-            <button type="submit" className="button" disabled={loadingDiagnosis} style={{ width: '100%' }}>
+            <button type="submit" className="button hh-full" disabled={loadingDiagnosis}>
               {loadingDiagnosis ? 'Analyzing...' : 'Analyze Health'}
             </button>
             {loadingDiagnosis && (
-              <p style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '8px' }}>
+              <p className="hh-wait-note">
                 The first request can take up to a minute while the server wakes up.
               </p>
             )}
           </form>
 
-          {/* RIGHT: Pure Image Carousel */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '320px' }}>
+          {/* RIGHT: Image Carousel */}
+          <div className="hh-slider">
             <img
+              key={currentImageIndex}
+              className="hh-slide-img"
               src={rotatingImages[currentImageIndex]}
               alt="Cat slide"
-              style={{
-                width: '100%',
-                height: '100%',
-                objectFit: 'contain',
-                borderRadius: '12px',
-                transition: 'opacity 0.3s ease-in-out'
-              }}
             />
           </div>
 
         </div>
 
         {diagnosisResult && (
-          <div className="result-display animate-slide-up" style={{ marginTop: '1.5rem' }}>
-            <h3><Activity size={20} /> Analysis Result:</h3>
+          <div className={`result-display animate-slide-up${diagnosisResult.isError ? ' is-error' : ''}`}>
+            <h3><Activity size={20} className="title-icon" /> Analysis Result:</h3>
 
             {urgency && (
-              <span
-                style={{
-                  display: 'inline-block',
-                  padding: '4px 14px',
-                  borderRadius: '999px',
-                  fontWeight: 700,
-                  fontSize: '0.8rem',
-                  marginBottom: '0.75rem',
-                  background: URGENCY_COLORS[urgency],
-                  color: '#fff'
-                }}
-              >
+              <span className={`urgency-badge urgency-${urgency}`}>
                 {urgency.toUpperCase()} URGENCY
               </span>
             )}
 
-            <div
-              className="prediction-text"
-              style={{ lineHeight: '1.6', color: diagnosisResult.isError ? '#ff8080' : 'inherit' }}
-            >
+            <div className="prediction-text">
               <ReactMarkdown>{diagnosisResult.prediction}</ReactMarkdown>
             </div>
 
@@ -198,19 +172,20 @@ export default function HealthHub({ backendUrl }) {
         )}
       </section>
 
-      {/* BOTTOM SECTION: Compact Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.5rem', marginTop: '1.5rem', alignItems: 'stretch' }}>
+      {/* BOTTOM SECTION: Tool cards */}
+      <div className="hh-tools-grid">
 
-        {/* Compact Calorie Calculator with Weight Input Box */}
-        <section className="card-panel" style={{ margin: 0, padding: '1.25rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+        {/* Calorie Calculator */}
+        <section className="card-panel hh-tool">
           <div>
-            <h3 style={{ fontSize: '1.1rem', margin: 0 }}><Calculator className="title-icon" size={18} /> Daily Feline Feeding & Calorie Calculator</h3>
-            <p className="subtitle" style={{ fontSize: '0.85rem', marginTop: '4px' }}>Calculate optimal daily caloric intake based on weight and activity level.</p>
+            <h3><Calculator className="title-icon" size={20} /> Daily Feline Feeding & Calorie Calculator</h3>
+            <p className="subtitle">Calculate optimal daily caloric intake based on weight and activity level.</p>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem', marginTop: '1rem' }}>
+            <div className="calc-inputs">
               <div>
-                <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.85rem', fontWeight: 500 }}>Weight (kg)</label>
+                <label className="field-label">Weight (kg)</label>
                 <input
+                  className="field"
                   type="number"
                   min="0.5"
                   max="20"
@@ -218,15 +193,14 @@ export default function HealthHub({ backendUrl }) {
                   value={weight}
                   onChange={(e) => setWeight(parseFloat(e.target.value) || '')}
                   placeholder="e.g. 4"
-                  style={{ width: '100%', padding: '8px 12px', background: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #1e293b', fontSize: '0.9rem' }}
                 />
               </div>
               <div>
-                <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.85rem', fontWeight: 500 }}>Activity Level</label>
+                <label className="field-label">Activity Level</label>
                 <select
+                  className="field"
                   value={activity}
                   onChange={(e) => setActivity(parseFloat(e.target.value))}
-                  style={{ width: '100%', padding: '8px 10px', background: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #1e293b', fontSize: '0.85rem' }}
                 >
                   <option value={1.0}>Inactive / Senior (1.0x)</option>
                   <option value={1.2}>Normal Adult / Neutered (1.2x)</option>
@@ -237,81 +211,42 @@ export default function HealthHub({ backendUrl }) {
             </div>
           </div>
 
-          <div style={{ marginTop: '1rem', padding: '0.85rem 1rem', background: 'rgba(56, 189, 248, 0.1)', borderRadius: '8px', border: '1px solid var(--accent)' }}>
-            <h4 style={{ color: 'var(--accent)', margin: 0, fontSize: '0.95rem' }}>Recommended Daily Energy: <strong>{dailyCalories} kcal / day</strong></h4>
-            <p style={{ fontSize: '0.78rem', color: '#94a3b8', margin: '2px 0 0 0' }}>Split into 2-3 meals daily according to vet recommendations.</p>
+          <div className="calc-result">
+            <div>Recommended Daily Energy: <strong>{dailyCalories} kcal / day</strong></div>
+            <p>Split into 2-3 meals daily according to vet recommendations.</p>
           </div>
         </section>
 
-        {/* Compact Care & Vaccination Checklist */}
-        <section className="card-panel" style={{ margin: 0, padding: '1.25rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+        {/* Care & Vaccination Checklist */}
+        <section className="card-panel hh-tool">
           <div>
-            <h3 style={{ fontSize: '1.1rem', margin: 0 }}><CheckSquare className="title-icon" size={18} /> Cat Care & Vaccination Checklist</h3>
-            <p className="subtitle" style={{ fontSize: '0.85rem', marginTop: '4px' }}>Track recommended core vaccines or add your custom health reminders.</p>
+            <h3><CheckSquare className="title-icon" size={20} /> Cat Care & Vaccination Checklist</h3>
+            <p className="subtitle">Track recommended core vaccines or add your custom health reminders.</p>
 
-            {/* Add Custom Task Form */}
-            <form onSubmit={handleAddTask} style={{ display: 'flex', gap: '8px', marginTop: '0.85rem' }}>
+            <form onSubmit={handleAddTask} className="check-add-form">
               <input
+                className="field"
                 type="text"
                 value={newTaskInput}
                 onChange={(e) => setNewTaskInput(e.target.value)}
                 placeholder="Add custom vaccine or care item..."
-                style={{ flex: 1, padding: '8px 12px', background: 'rgba(147, 161, 243, 0.15)', border: '1px solid #1e293b', borderRadius: '8px', color: '#fff', fontSize: '0.85rem' }}
               />
-              <button
-                type="submit"
-                className="button"
-                style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '8px 14px', background: 'var(--accent)', color: '#000', fontWeight: 600, border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '0.85rem' }}
-              >
+              <button type="submit" className="button button-small">
                 <Plus size={16} /> Add
               </button>
             </form>
 
-            {/* Compact List with Styled Slim Scrollbar */}
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '8px',
-                marginTop: '0.85rem',
-                maxHeight: '180px',
-                overflowY: 'auto',
-                scrollbarWidth: 'thin',
-                scrollbarColor: '#334155 transparent'
-              }}
-            >
+            <div className="check-list">
               {checklist.map((item) => (
-                <div
-                  key={item.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '8px 12px',
-                    background: 'rgba(255, 255, 255, 0.03)',
-                    borderRadius: '8px',
-                    border: '1px solid #1e293b',
-                    transition: 'all 0.2s ease'
-                  }}
-                >
-                  <div
-                    onClick={() => toggleCheck(item.id)}
-                    style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', flex: 1 }}
-                  >
-                    <input type="checkbox" checked={item.done} readOnly style={{ cursor: 'pointer', width: '16px', height: '16px' }} />
-                    <span style={{
-                      fontSize: '0.85rem',
-                      textDecoration: item.done ? 'line-through' : 'none',
-                      opacity: item.done ? 0.6 : 1
-                    }}>
-                      {item.task}
-                    </span>
+                <div key={item.id} className={`check-item${item.done ? ' done' : ''}`}>
+                  <div className="check-main" onClick={() => toggleCheck(item.id)}>
+                    <input type="checkbox" checked={item.done} readOnly />
+                    <span>{item.task}</span>
                   </div>
-
                   <button
                     type="button"
+                    className="check-delete"
                     onClick={() => deleteTask(item.id)}
-                    style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '2px', opacity: 0.7 }}
                     title="Remove item"
                   >
                     <Trash2 size={15} />
@@ -323,7 +258,6 @@ export default function HealthHub({ backendUrl }) {
         </section>
 
       </div>
-
     </div>
   );
 }

@@ -3,7 +3,10 @@ import { Cat, ChevronRight } from 'lucide-react';
 import { TypeAnimation } from 'react-type-animation';
 import HealthHub from './HealthHub';
 import BreedHub from './BreedHub';
+import CatCompanion from './CatCompanion';
+import PlayZone from './PlayZone';
 import './App.css';
+import './theme.css'; // must stay AFTER App.css so the new theme wins
 
 const BACKEND_URL = "https://cat-website-backend.onrender.com";
 
@@ -44,7 +47,7 @@ export default function App() {
               Feed me with <br />
               <span className="gradient-word">LOVE</span>
             </h1>
-            
+
             <TypeAnimation
               sequence={[
                 'An intersection of artificial intelligence and animal care. Predict symptoms, track lineages, and understand your companion deeper.',
@@ -54,17 +57,17 @@ export default function App() {
               speed={10}
               className="hero-narrative"
               cursor={true}
-              repeat={0} 
+              repeat={0}
             />
 
-            <div style={{ display: 'flex', gap: '1rem', marginTop: '1.5rem' }}>
-  <button className="action-explore-btn" onClick={() => setCurrentView('health')}>
-    Explore Health Hub <ChevronRight size={18} />
-  </button>
-  <button className="action-explore-btn" onClick={() => setCurrentView('breed')}>
-    Explore Breed Hub <ChevronRight size={18} />
-  </button>
-</div>
+            <div className="hero-buttons">
+              <button className="action-explore-btn" onClick={() => setCurrentView('health')}>
+                Explore Health Hub <ChevronRight size={18} />
+              </button>
+              <button className="action-explore-btn" onClick={() => setCurrentView('breed')}>
+                Explore Breed Hub <ChevronRight size={18} />
+              </button>
+            </div>
           </div>
           <div className="hero-space-filler"></div>
         </div>
@@ -79,35 +82,42 @@ export default function App() {
 
   // --- MAIN APP (HEALTH & BREED PAGES) ---
   return (
-    <div className="app-container animate-fade-in">
-      <header className="navbar">
-        <div className="logo" onClick={() => setCurrentView('intro')} style={{ cursor: 'pointer' }}>
-          <Cat size={28} className="icon-accent" />
-          <span>Feline<span className="text-white">Hub</span></span>
-        </div>
-        
-        <div style={{ display: 'flex', gap: '12px' }}>
-          <button 
-            className={`nav-back-btn ${currentView === 'health' ? 'active-tab' : ''}`} 
-            onClick={() => setCurrentView('health')}
-            style={{ background: currentView === 'health' ? 'var(--accent)' : 'rgba(255,255,255,0.05)', color: currentView === 'health' ? '#000' : '#fff' }}
-          >
-            🩺 Health Hub
-          </button>
-          <button 
-            className={`nav-back-btn ${currentView === 'breed' ? 'active-tab' : ''}`} 
-            onClick={() => setCurrentView('breed')}
-            style={{ background: currentView === 'breed' ? 'var(--accent)' : 'rgba(255,255,255,0.05)', color: currentView === 'breed' ? '#000' : '#fff' }}
-          >
-            🐱 Breed Hub
-          </button>
-        </div>
-      </header>
+    <>
+      {/* Fixed themed background + the cat that follows your cursor */}
+      <div className="hub-bg" aria-hidden="true" />
+      <CatCompanion />
 
-      <main className="main-content" style={{ marginTop: '2rem' }}>
-        {currentView === 'health' && <HealthHub backendUrl={BACKEND_URL} />}
-        {currentView === 'breed' && <BreedHub backendUrl={BACKEND_URL} breeds={breeds} />}
-      </main>
-    </div>
+      <div className="app-container animate-fade-in">
+        <header className="navbar">
+          <div className="logo" onClick={() => setCurrentView('intro')} style={{ cursor: 'pointer' }}>
+            <Cat size={28} className="icon-accent" />
+            <span>Feline<span className="text-white">Hub</span></span>
+          </div>
+
+          <div className="nav-tabs">
+            <button
+              className={`nav-tab ${currentView === 'health' ? 'active-tab' : ''}`}
+              onClick={() => setCurrentView('health')}
+            >
+              🩺 Health Hub
+            </button>
+            <button
+              className={`nav-tab ${currentView === 'breed' ? 'active-tab' : ''}`}
+              onClick={() => setCurrentView('breed')}
+            >
+              🐱 Breed Hub
+            </button>
+          </div>
+        </header>
+
+        <main className="main-content">
+          {currentView === 'health' && <HealthHub backendUrl={BACKEND_URL} />}
+          {currentView === 'breed' && <BreedHub backendUrl={BACKEND_URL} breeds={breeds} />}
+
+          {/* Play area at the end of both pages */}
+          <PlayZone />
+        </main>
+      </div>
+    </>
   );
 }
