@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { buildCat, buildBowl, clamp, damp, easeInOut, TAU } from './catModel3D';
+import { buildCat, buildBowl, clamp, damp, easeInOut, TAU } from './CatSVG';
 import './PlayZone3D.css';
 
 const BALL_R = 24;
