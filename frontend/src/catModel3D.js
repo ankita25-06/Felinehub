@@ -21,8 +21,9 @@ export const getPose = (name) => ({ ...POSE_DATA.default, ...(POSE_DATA.poses[na
 
 
 /* ------------------------------------------------------------------ *
- *  calico fur: white underside / chest / muzzle / paws, ginger patches
- *  with brown tabby stripes on the back, striped forehead, ringed tail
+ *  cosy "Heartopia"-style tabby: cream-white body, soft taupe tabby
+ *  saddle with stripes on the back, striped forehead, white muzzle /
+ *  chest / paws and a fluffy orange-brown ringed tail
  * ------------------------------------------------------------------ */
 const hash3 = (x, y, z) => {
   let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 1274126177)) | 0;
@@ -45,9 +46,16 @@ const fbm = (x, y, z) => 0.65 * vnoise(x, y, z) + 0.35 * vnoise(x * 2.03 + 17, y
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const rgb = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
 const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+// change these hex values to re-colour the cat
 const FUR = {
-  white: rgb(0xfbf6ee), cream: rgb(0xf3e4cc), ginger: rgb(0xd9995c),
-  amber: rgb(0xc4763a), brown: rgb(0x7a5436), dark: rgb(0x4f3522),
+  white: rgb(0xfdf8f1),   // chest, muzzle, paws
+  cream: rgb(0xf4e8d9),   // soft shading on the white fur
+  ginger: rgb(0xe0c9b0),  // light tan (tabby base)
+  amber: rgb(0xc2a48b),   // taupe
+  brown: rgb(0x8d6f5d),   // tabby stripes
+  dark: rgb(0x5f4a3f),    // tail rings / tail tip
+  orange: rgb(0xd9a070),  // warm orange-brown of the tail
 };
 
 /** colour of the fur at a point of the rig in its rest pose (x lateral, y up, z forward) */
@@ -57,12 +65,13 @@ function furColor(part, x, y, z, hc) {
   const base = mixc(FUR.white, FUR.cream, n2 * 0.35);
   if (part === 'tuft' || part === 'white') return base;
   if (part === 'torso' || part === 'haunch') {
+    // mostly white underneath, a tabby "saddle" on the back
     const chest = sstep(1.35, 1.85, z) * (1 - sstep(0.3, 0.7, y));
-    const m = n1 * 0.7 + 0.33 + y * 0.5 - chest + (part === 'haunch' && Math.abs(x) > 0.45 ? 0.15 : 0);
-    const o = sstep(0.58, 0.7, m);
+    const m = n1 * 0.5 + 0.1 + y * 0.9 - chest + (part === 'haunch' && Math.abs(x) > 0.45 ? 0.1 : 0);
+    const o = sstep(0.55, 0.68, m);
     const s = sstep(0.62, 0.82, Math.sin(z * 11 + n2 * 4 + x * 3) * 0.5 + 0.5);
-    let patch = mixc(FUR.ginger, FUR.brown, s * 0.7 * (0.5 + 0.5 * sstep(0, 0.5, y + 0.3)));
-    patch = mixc(patch, FUR.amber, n2 * 0.3);
+    let patch = mixc(FUR.ginger, FUR.brown, s * 0.75);
+    patch = mixc(patch, FUR.amber, n2 * 0.25);
     return mixc(base, patch, o);
   }
   if (part === 'hindUp') {
@@ -71,25 +80,25 @@ function furColor(part, x, y, z, hc) {
   }
   if (part === 'tail') {
     const u = clamp((0.02 - z) / 1.35, 0, 1);
-    let c = mixc(FUR.ginger, FUR.brown, sstep(0.1, 1, u) * 0.85);
+    let c = mixc(FUR.orange, FUR.brown, sstep(0.1, 1, u) * 0.7);
     const ring = Math.sin(u * 26 + n2 * 2) * 0.5 + 0.5;
-    c = mixc(c, FUR.dark, sstep(0.72, 0.92, ring) * 0.45);
-    return mixc(c, FUR.dark, sstep(0.85, 1, u) * 0.5);
+    c = mixc(c, FUR.dark, sstep(0.72, 0.92, ring) * 0.55);
+    return mixc(c, FUR.dark, sstep(0.9, 1, u) * 0.45);
   }
   const hx = x - hc.x, hy = y - hc.y, hz = z - hc.z;
   if (part === 'ear') {
-    return mixc(mixc(FUR.ginger, FUR.amber, n2 * 0.4), FUR.brown, sstep(1.05, 1.55, hy) * 0.8);
+    return mixc(base, mixc(FUR.ginger, FUR.amber, n2 * 0.4), sstep(1.05, 1.55, hy) * 0.6);
   }
   if (part === 'head') {
-    const ex = hx / 1.25, ey = hy / 0.93, ez = hz / 1.02;
+    const ey = hy / 0.93, ez = hz / 1.02;
     const top = ey * 0.9 + 0.25 * (n1 - 0.5) - 0.35 * Math.max(ez - 0.2, 0) * (1 - sstep(0.55, 0.9, ey));
-    const o = sstep(0.15, 0.3, top);
+    const o = sstep(0.2, 0.36, top);
     let st = 0;
     if (ey > 0.2 && ez > 0.1 && Math.abs(hx) >= 0.1) {
-      st = sstep(0.78, 0.92, Math.abs(Math.sin(hx * 13 + n2 * 1.5))) * sstep(0.2, 0.45, ey);
+      st = sstep(0.8, 0.93, Math.abs(Math.sin(hx * 13 + n2 * 1.5))) * sstep(0.25, 0.5, ey);
     }
-    void ex;
-    return mixc(base, mixc(mixc(FUR.ginger, FUR.amber, n2 * 0.3), FUR.brown, st * 0.8), o);
+    const patch = mixc(mixc(FUR.ginger, FUR.amber, n2 * 0.3), FUR.brown, st * 0.75);
+    return mixc(base, patch, o * 0.9);
   }
   return base;
 }
@@ -174,18 +183,18 @@ function geometryFor(sh) {
 export function createCat() {
   const M = {
     fur: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, bumpMap: makeFurTexture(), bumpScale: 2 }),
-    pink: new THREE.MeshStandardMaterial({ color: 0xe9a39c, roughness: 0.85 }),
-    cheek: new THREE.MeshStandardMaterial({ color: 0xf2b4c2, roughness: 1 }),
-    ink: new THREE.MeshStandardMaterial({ color: 0x2a1b1d, roughness: 0.6 }),
-    whisker: new THREE.MeshStandardMaterial({ color: 0xd9cfc4, roughness: 0.7 }),
-    nose: new THREE.MeshStandardMaterial({ color: 0xe58aa0, roughness: 0.5 }),
+    pink: new THREE.MeshStandardMaterial({ color: 0xf2a7ad, roughness: 0.85 }),   // inside of the ears
+    cheek: new THREE.MeshStandardMaterial({ color: 0xf8b9bc, roughness: 1 }),     // blush
+    ink: new THREE.MeshStandardMaterial({ color: 0x3b2523, roughness: 0.6 }),     // mouth + closed-eye lines
+    whisker: new THREE.MeshStandardMaterial({ color: 0xfaf6f0, roughness: 0.7 }),
+    nose: new THREE.MeshStandardMaterial({ color: 0xeb8a98, roughness: 0.5 }),
     leaf: new THREE.MeshStandardMaterial({ color: 0x3f9a4b, roughness: 0.6 }),
     tongue: new THREE.MeshStandardMaterial({ color: 0xf07885, roughness: 0.6 }),
-    eyeRim: new THREE.MeshStandardMaterial({ color: 0x2b1d12, roughness: 0.4 }),
-    iris: new THREE.MeshStandardMaterial({ color: 0x7cb342, roughness: 0.3 }),
-    iris2: new THREE.MeshStandardMaterial({ color: 0xb7d75a, roughness: 0.3 }),
-    pupil: new THREE.MeshStandardMaterial({ color: 0x0b0b0b, roughness: 0.2 }),
-    shine: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    eyeRim: new THREE.MeshStandardMaterial({ color: 0x120d0c, roughness: 0.4 }),     // dark edge of the eye
+    iris: new THREE.MeshStandardMaterial({ color: 0x1d1413, roughness: 0.3 }),     // near-black layer
+    iris2: new THREE.MeshStandardMaterial({ color: 0x33241f, roughness: 0.3 }),    // soft warm glow at the bottom of the eye
+    pupil: new THREE.MeshPhysicalMaterial({ color: 0x0a0707, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05 }), // big glossy black eye
+    shine: new THREE.MeshBasicMaterial({ color: 0xffffff }),                       // sparkle highlights
   };
 
   const root = new THREE.Group();
@@ -211,7 +220,7 @@ export function createCat() {
     }
   }
 
-  // paint the calico pattern in the rest pose, before any joint moves
+  // paint the tabby pattern in the rest pose, before any joint moves
   root.updateMatrixWorld(true);
   const headRest = nodes.head.getWorldPosition(new THREE.Vector3());
   for (const f of furMeshes) paintFur(f.mesh, f.part, headRest);
@@ -249,8 +258,8 @@ export function createCat() {
     nodes.head.position.set(0, p.hUp, p.hFwd);
     nodes.earN.rotation.z = p.eN;
     nodes.earP.rotation.z = p.eP;
-    // eye: 1 = open, 0 = closed (sleeping, lid line curves down),
-    // -1 = happy closed (lid line curves up)
+    // eye: 1 = big open eyes, 0 = closed (sleeping, lid line curves down),
+    // -1 = happy closed (lid line curves up, like  ^ ^ )
     const open = clamp(p.eye, 0, 1);
     const lid = p.eye >= 0 ? -1 : clamp(-1 + 2 * -p.eye, -1, 1);
     for (const e of ['N', 'P']) {
@@ -467,6 +476,7 @@ export class CatActor {
       }
       case 'sleep': {
         tp = this._mirror(getPose('sleep'), -dir);
+        tp.eye = 0; // eyes closed, lid line curves down  ︶
         yawT = dir * 1.1;
         lam = 6;
         break;
@@ -535,6 +545,7 @@ export class CatActor {
         tp.hp = 0.4 + Math.sin(t * 9) * 0.07;
         tp.FP_k = -1.6 + Math.sin(t * 9) * 0.15;
         tp.tongue = 0.5 + 0.5 * Math.sin(t * 9);
+        tp.eye = -1; // content, happy closed eyes while she licks her paw
         yawT = 0;
         break;
       }
@@ -551,6 +562,7 @@ export class CatActor {
       }
       case 'back': {
         tp = getPose('back');
+        tp.eye = -1; // happy eyes while she rolls on her back
         if (pr > 0.15 && pr < 0.9) {
           const w = 1 + (st.opt.boost ? 0.5 : 0);
           tp.FN_h += Math.sin(t * 7) * 0.35 * w;
