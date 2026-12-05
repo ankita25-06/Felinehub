@@ -1,18 +1,29 @@
-import * as THREE from "three";
+import * as THREE from 'three';
+import SPEC from './catRig.json';
+import POSE_DATA from './catPoses.json';
 
+/* ------------------------------------------------------------------ *
+ *  helpers
+ * ------------------------------------------------------------------ */
 export const TAU = Math.PI * 2;
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const damp = (cur, target, lambda, dt) => lerp(cur, target, 1 - Math.exp(-lambda * dt));
 export const easeInOut = (p) => (p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2);
-const V = (x, y, z) => new THREE.Vector3(x, y, z);
+export const angleDelta = (a, b) => {
+  let d = (b - a) % TAU;
+  if (d > Math.PI) d -= TAU;
+  if (d < -Math.PI) d += TAU;
+  return d;
+};
 
-/* ---------- procedural fuzzy fur texture ---------- */
+export const getPose = (name) => ({ ...POSE_DATA.default, ...(POSE_DATA.poses[name] || {}) });
+
 function makeFurTexture() {
   const size = 256;
-  const c = document.createElement("canvas");
+  const c = document.createElement('canvas');
   c.width = c.height = size;
-  const ctx = c.getContext("2d");
+  const ctx = c.getContext('2d');
   const img = ctx.createImageData(size, size);
   for (let i = 0; i < img.data.length; i += 4) {
     const v = 110 + Math.random() * 145;
@@ -26,143 +37,434 @@ function makeFurTexture() {
   return tex;
 }
 
-const put = (parent, geo, mat, pos = [0, 0, 0], scale = [1, 1, 1], rot = [0, 0, 0], shadow = true) => {
-  const m = new THREE.Mesh(geo, mat);
-  m.position.set(...pos);
-  m.scale.set(...scale);
-  m.rotation.set(...rot);
-  m.castShadow = shadow;
-  parent.add(m);
-  return m;
-};
-
-const curveTube = (pts, r, mat, seg = 20) => {
-  const curve = pts.length === 3 ? new THREE.QuadraticBezierCurve3(...pts) : new THREE.CatmullRomCurve3(pts);
-  return new THREE.Mesh(new THREE.TubeGeometry(curve, seg, r, 8, false), mat);
-};
-
-/* ---------- the cat, built to match the reference picture ---------- */
-export function buildCat() {
-  const fur = new THREE.MeshStandardMaterial({ color: 0xf5e6b9, roughness: 1, bumpMap: makeFurTexture(), bumpScale: 2 });
-  const pink = new THREE.MeshStandardMaterial({ color: 0xee9a8c, roughness: 0.85 });
-  const cheekMat = new THREE.MeshStandardMaterial({ color: 0xf2b4c2, roughness: 1 });
-  const ink = new THREE.MeshStandardMaterial({ color: 0x2a1b1d, roughness: 0.6 });
-  const whiskerMat = new THREE.MeshStandardMaterial({ color: 0x4a3433, roughness: 0.7 });
-  const noseMat = new THREE.MeshStandardMaterial({ color: 0xb4544c, roughness: 0.5 });
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0x3f9a4b, roughness: 0.6 });
-
-  const root = new THREE.Group();
-
-  /* body (pear shaped) + haunches + hind paws */
-  const bodyGroup = new THREE.Group();
-  root.add(bodyGroup);
-  const profile = new THREE.SplineCurve([
-    new THREE.Vector2(0.001, 0.02),
-    new THREE.Vector2(0.7, 0.04),
-    new THREE.Vector2(0.92, 0.4),
-    new THREE.Vector2(0.85, 0.95),
-    new THREE.Vector2(0.62, 1.45),
-    new THREE.Vector2(0.52, 1.8),
-    new THREE.Vector2(0.001, 1.95),
-  ]).getPoints(40);
-  put(bodyGroup, new THREE.LatheGeometry(profile, 48), fur);
-  for (const s of [-1, 1]) {
-    put(bodyGroup, new THREE.SphereGeometry(0.6, 32, 24), fur, [s * 0.62, 0.6, -0.05], [0.85, 1, 1.1]);
-    put(bodyGroup, new THREE.SphereGeometry(0.26, 24, 16), fur, [s * 0.95, 0.12, 0.35], [1, 0.55, 1.4]);
-  }
-
-  /* front legs (pivot at shoulder so they can swat) */
-  const paws = [];
-  for (const s of [-1, 1]) {
-    const pivot = new THREE.Group();
-    pivot.position.set(s * 0.33, 1.05, 0.55);
-    put(pivot, new THREE.CapsuleGeometry(0.27, 0.6, 8, 20), fur, [0, -0.57, 0]);
-    put(pivot, new THREE.SphereGeometry(0.3, 24, 16), fur, [0, -0.93, 0.15], [1.05, 0.6, 1.3]);
-    root.add(pivot);
-    paws.push(pivot);
-  }
-
-  /* tail */
-  const tail = new THREE.Group();
-  tail.position.set(0, 0.35, -0.7);
-  const tailMesh = curveTube([V(0, 0, 0), V(0.4, 0, -0.35), V(0.95, 0.05, -0.1), V(1.05, 0.45, 0.35)], 0.15, fur, 32);
-  tailMesh.castShadow = true;
-  tail.add(tailMesh);
-  put(tail, new THREE.SphereGeometry(0.15, 16, 12), fur, [1.05, 0.45, 0.35]);
-  root.add(tail);
-
-  /* head */
-  const head = new THREE.Group();
-  head.position.set(0, 2.3, 0);
-  root.add(head);
-  put(head, new THREE.SphereGeometry(1, 48, 32), fur, [0, 0, 0], [1.18, 0.98, 1]);
-
-  const ears = [];
-  for (const s of [-1, 1]) {
-    const ear = new THREE.Group();
-    ear.position.set(s * 0.78, 0.72, 0);
-    put(ear, new THREE.ConeGeometry(0.42, 0.85, 24), fur, [0, 0.38, 0], [1, 1, 0.5]);
-    put(ear, new THREE.ConeGeometry(0.3, 0.66, 24), pink, [0, 0.3, 0.1], [1, 1, 0.4], [0, 0, 0], false);
-    if (s === -1) {
-      const leaf = new THREE.Group();
-      leaf.position.set(0.08, 0.45, 0.25);
-      const leafGeo = new THREE.SphereGeometry(0.12, 16, 12);
-      put(leaf, leafGeo, leafMat, [0.12, 0.1, 0], [1.9, 0.6, 0.25], [0, 0, 0.9], false);
-      put(leaf, leafGeo, leafMat, [-0.12, 0.02, 0], [1.9, 0.6, 0.25], [0, 0, 2.7], false);
-      ear.add(leaf);
+function geometryFor(sh) {
+  switch (sh.t) {
+    case 'sphere': return new THREE.SphereGeometry(sh.r, 32, 24);
+    case 'capsule': return new THREE.CapsuleGeometry(sh.r, sh.len, 6, 16);
+    case 'cone': return new THREE.ConeGeometry(sh.r, sh.h, 24);
+    case 'cyl': return new THREE.CylinderGeometry(sh.rt, sh.rb, sh.h, 16);
+    case 'lathe': {
+      const pts = new THREE.SplineCurve(sh.profile.map((p) => new THREE.Vector2(p[0], p[1]))).getPoints(40);
+      return new THREE.LatheGeometry(pts, 48);
     }
-    head.add(ear);
-    ears.push(ear);
+    case 'tube': {
+      const v = sh.pts.map((p) => new THREE.Vector3(...p));
+      const curve = v.length === 3 ? new THREE.QuadraticBezierCurve3(v[0], v[1], v[2]) : new THREE.CatmullRomCurve3(v);
+      return new THREE.TubeGeometry(curve, sh.seg, sh.r, 8, false);
+    }
+    default: throw new Error('unknown shape ' + sh.t);
   }
-
-  /* happy closed eyes with lashes */
-  const eyes = [];
-  for (const s of [-1, 1]) {
-    const g = new THREE.Group();
-    g.add(curveTube([V(-0.15, -0.05, 0), V(0, 0.17, 0), V(0.15, -0.05, 0)], 0.022, ink));
-    g.add(curveTube([V(s * 0.14, -0.03, 0), V(s * 0.2, -0.02, 0), V(s * 0.235, 0.04, 0)], 0.014, ink, 8));
-    g.add(curveTube([V(s * 0.13, -0.045, 0), V(s * 0.2, -0.06, 0), V(s * 0.24, -0.03, 0)], 0.014, ink, 8));
-    g.position.set(s * 0.42, 0.1, 0.94);
-    g.rotation.y = s * 0.45;
-    head.add(g);
-    eyes.push(g);
-  }
-
-  /* cheeks */
-  for (const s of [-1, 1]) {
-    put(head, new THREE.SphereGeometry(0.23, 24, 16), cheekMat, [s * 0.62, -0.14, 0.83], [1, 1, 0.25], [0, s * 0.65, 0], false);
-  }
-
-  /* nose + mouth */
-  put(head, new THREE.SphereGeometry(0.075, 16, 12), noseMat, [0, -0.1, 0.97], [1.3, 0.95, 0.8], [0, 0, 0], false);
-  const mouth = new THREE.Group();
-  mouth.position.set(0, -0.2, 0.965);
-  mouth.add(curveTube([V(0, 0.04, 0), V(0, 0.02, 0), V(0, 0, 0)], 0.014, ink, 6));
-  mouth.add(curveTube([V(0, 0, 0), V(-0.1, -0.17, 0), V(-0.2, 0.02, 0)], 0.014, ink, 12));
-  mouth.add(curveTube([V(0, 0, 0), V(0.1, -0.17, 0), V(0.2, 0.02, 0)], 0.014, ink, 12));
-  head.add(mouth);
-
-  /* whiskers */
-  for (const s of [-1, 1]) {
-    head.add(curveTube([V(s * 0.85, -0.08, 0.68), V(s * 1.4, 0.03, 0.7), V(s * 1.95, -0.02, 0.55)], 0.008, whiskerMat, 12));
-    head.add(curveTube([V(s * 0.85, -0.2, 0.66), V(s * 1.4, -0.3, 0.7), V(s * 1.85, -0.55, 0.5)], 0.008, whiskerMat, 12));
-  }
-
-  return { root, bodyGroup, head, ears, eyes, tail, paws };
 }
 
+/* ------------------------------------------------------------------ *
+ *  the cat rig: a jointed skeleton (spine, 4 two-bone legs, 3-bone
+ *  tail, neck + head).  Every behaviour is just a set of joint angles.
+ * ------------------------------------------------------------------ */
+export function createCat() {
+  const M = {
+    fur: new THREE.MeshStandardMaterial({ color: 0xf5e6b9, roughness: 1, bumpMap: makeFurTexture(), bumpScale: 2 }),
+    pink: new THREE.MeshStandardMaterial({ color: 0xee9a8c, roughness: 0.85 }),
+    cheek: new THREE.MeshStandardMaterial({ color: 0xf2b4c2, roughness: 1 }),
+    ink: new THREE.MeshStandardMaterial({ color: 0x2a1b1d, roughness: 0.6 }),
+    whisker: new THREE.MeshStandardMaterial({ color: 0x4a3433, roughness: 0.7 }),
+    nose: new THREE.MeshStandardMaterial({ color: 0xb4544c, roughness: 0.5 }),
+    leaf: new THREE.MeshStandardMaterial({ color: 0x3f9a4b, roughness: 0.6 }),
+    tongue: new THREE.MeshStandardMaterial({ color: 0xf07885, roughness: 0.6 }),
+  };
 
-export function buildBowl() {
+  const root = new THREE.Group();
+  const nodes = { root };
+  for (const nd of SPEC.nodes) {
+    const g = new THREE.Group();
+    g.name = nd.name;
+    g.rotation.order = nd.order;
+    g.position.set(...nd.pos);
+    g.rotation.set(...nd.rot);
+    g.scale.set(...nd.scale);
+    nodes[nd.parent].add(g);
+    nodes[nd.name] = g;
+    for (const sh of nd.shapes) {
+      const mesh = new THREE.Mesh(geometryFor(sh), M[sh.m]);
+      if (sh.pos) mesh.position.set(...sh.pos);
+      if (sh.rot) mesh.rotation.set(...sh.rot);
+      if (sh.scale) mesh.scale.set(...sh.scale);
+      mesh.castShadow = sh.shadow !== false;
+      g.add(mesh);
+    }
+  }
+
+  const anchors = SPEC.anchors.map(([name, pos, r, key]) => ({
+    node: nodes[name],
+    local: new THREE.Vector3(...pos),
+    r,
+    sz: key === 'sz',
+  }));
+
+  const qHead = new THREE.Quaternion();
+  const eHead = new THREE.Euler(0, 0, 0, 'YXZ');
+  const v3 = new THREE.Vector3();
+
+  /** write a pose (joint angles) onto the skeleton */
+  function apply(p) {
+    nodes.hub.rotation.set(p.hubPitch, p.hubYaw, p.hubRoll);
+    nodes.hub.position.z = p.hubZ;
+    nodes.torso.scale.set(p.sx, p.sl, p.sz);
+    for (const k of ['FN', 'FP', 'HN', 'HP']) {
+      const splay = k[0] === 'F' ? p.splayF : p.splayH;
+      nodes[k + '_hip'].rotation.set(p[k + '_h'], 0, (k[1] === 'N' ? -1 : 1) * splay);
+      nodes[k + '_knee'].rotation.set(p[k + '_k'], 0, 0);
+      nodes[k + '_paw'].rotation.set(p[k + '_p'], 0, 0);
+    }
+    nodes.tail1.rotation.set(p.t1, p.ty, 0);
+    nodes.tail2.rotation.set(p.t2, p.ty2, 0);
+    nodes.tail3.rotation.set(p.t3, p.ty3, 0);
+    // head orientation is given relative to the world (root), so it stays
+    // level when the body rolls or pitches
+    eHead.set(p.hp, p.hy, p.hr, 'YXZ');
+    qHead.setFromEuler(eHead);
+    nodes.neck.quaternion.copy(nodes.hub.quaternion).invert().multiply(qHead);
+    nodes.head.position.set(0, p.hUp, p.hFwd);
+    nodes.earN.rotation.z = p.eN;
+    nodes.earP.rotation.z = p.eP;
+    nodes.eyeN.scale.y = nodes.eyeP.scale.y = p.eye;
+    nodes.tongue.scale.setScalar(Math.max(p.tongue, 0.001));
+  }
+
+  /** lowest point of the body in root space, so the cat always rests on the floor */
+  function groundOffset(p) {
+    nodes.body.position.y = 0;
+    root.updateMatrixWorld(true);
+    let mn = Infinity;
+    for (const a of anchors) {
+      v3.copy(a.local);
+      a.node.localToWorld(v3);
+      root.worldToLocal(v3);
+      const low = v3.y - (a.sz ? a.r * p.sz : a.r);
+      if (low < mn) mn = low;
+    }
+    return -mn;
+  }
+
+  return { root, nodes, apply, groundOffset };
+}
+
+export function createBowl() {
   const group = new THREE.Group();
-  put(group, new THREE.CylinderGeometry(0.55, 0.36, 0.32, 40), new THREE.MeshStandardMaterial({ color: 0xc8d9e6, roughness: 0.5 }), [0, 0.16, 0]);
+  const bowl = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.55, 0.36, 0.32, 40),
+    new THREE.MeshStandardMaterial({ color: 0xc8d9e6, roughness: 0.5 })
+  );
+  bowl.position.y = 0.16;
+  bowl.castShadow = true;
+  group.add(bowl);
   const kibble = new THREE.Group();
   const kMat = new THREE.MeshStandardMaterial({ color: 0xc98b5a, roughness: 0.8 });
   const kGeo = new THREE.SphereGeometry(0.075, 10, 8);
   for (let i = 0; i < 16; i++) {
-    const ang = Math.random() * TAU;
+    const a = Math.random() * TAU;
     const r = Math.random() * 0.36;
-    put(kibble, kGeo, kMat, [Math.cos(ang) * r, 0.34 + Math.random() * 0.08, Math.sin(ang) * r], [1, 0.8, 1], [0, 0, 0], false);
+    const k = new THREE.Mesh(kGeo, kMat);
+    k.position.set(Math.cos(a) * r, 0.34 + Math.random() * 0.08, Math.sin(a) * r);
+    k.scale.set(1, 0.8, 1);
+    kibble.add(k);
   }
   group.add(kibble);
   return { group, kibble };
+}
+
+/* ------------------------------------------------------------------ *
+ *  behaviour: a small state machine that drives the rig
+ *
+ *  loops:     idle (sitting), walk, sleep
+ *  one-shots: pounce, jump, eat, wake, happy, back (belly-up),
+ *             groom (licks paw), spin (revolves chasing its tail)
+ * ------------------------------------------------------------------ */
+const DUR = { pounce: 1.0, jump: 1.15, eat: 4.2, wake: 1.5, happy: 0.9, back: 4.8, groom: 3.4, spin: 3.2 };
+const SIDE_YAW = 1.35; // 3/4 side view when walking sideways
+
+export class CatActor {
+  /**
+   * @param cat       result of createCat()
+   * @param opts.ambient  let her groom / spin by herself now and then
+   */
+  constructor(cat, { ambient = true } = {}) {
+    this.cat = cat;
+    this.ambient = ambient;
+    this.p = getPose('sit');
+    this.t = 0;
+    this.state = { name: 'idle', t: 0, dur: Infinity, opt: {} };
+    this.asleep = false;
+    this.dir = 1;
+    this.yaw = 0;
+    this.spinYaw = 0;
+    this.phase = 0;
+    this.air = 0;
+    this.idleT = 0;
+    this.nextAmbient = 8 + Math.random() * 8;
+    this.twAt = 3;
+    this.twStart = -9;
+    this.twSide = 0;
+    this._hit = false;
+    this.onEvent = null; // (type, name) => void   types: 'done', 'hit'
+  }
+
+  get busy() { return this.state.dur !== Infinity; }
+  get canMove() { return !this.asleep && !this.busy; }
+  get name() { return this.state.name; }
+
+  _set(name, dur, opt = {}) {
+    this.state = { name, t: 0, dur, opt };
+    this._hit = false;
+  }
+  _emit(type, name) { if (this.onEvent) this.onEvent(type, name); }
+
+  play(name, opt = {}) {
+    if (this.asleep) return false;
+    if (opt.dir) this.dir = opt.dir;
+    this._set(name, DUR[name], opt);
+    return true;
+  }
+  sleep() {
+    this.asleep = true;
+    this._set('sleep', Infinity);
+  }
+  wake() {
+    if (!this.asleep) return;
+    this.asleep = false;
+    this._set('wake', DUR.wake);
+  }
+  /** extra wiggle while she is on her back */
+  boost() { if (this.state.name === 'back') this.state.opt.boost = 1; }
+
+  _finish(st) {
+    if (st.name === 'spin') this.spinYaw = 0;
+    if (st.name === 'jump') this.spinYaw = 0;
+    this._set('idle', Infinity);
+    this.idleT = 0;
+    this._emit('done', st.name);
+  }
+
+  _walkPose(phi, base = 'stand') {
+    const p = getPose(base);
+    const offs = { FN: 0, HP: 0, FP: Math.PI, HN: Math.PI }; // diagonal pairs
+    for (const k of Object.keys(offs)) {
+      const front = k[0] === 'F';
+      const A = front ? 0.55 : 0.5;
+      const s = Math.sin(phi + offs[k]);
+      const c = Math.cos(phi + offs[k]);
+      const hip = A * s;
+      const knee = (front ? 0.1 : 0.2) + 0.95 * Math.max(0, -c); // lift in the swing phase
+      p[k + '_h'] = hip;
+      p[k + '_k'] = knee;
+      p[k + '_p'] = -(hip + knee) * 0.8;
+    }
+    p.hubRoll = 0.05 * Math.sin(phi);
+    p.hubYaw = 0.06 * Math.cos(phi);
+    p.hp = -0.15 + 0.03 * Math.sin(2 * phi);
+    p.t1 = 1.2 + 0.1 * Math.sin(phi);
+    p.ty = 0.25 * Math.sin(phi * 0.5);
+    p.ty2 = 0.2 * Math.sin(phi * 0.5 - 0.8);
+    return p;
+  }
+
+  /** mirror the left/right parts of a pose (sign = +1 keeps it, -1 flips it) */
+  _mirror(p, sign) {
+    for (const k of ['hy', 'hr', 'ty', 'ty2', 'ty3']) p[k] *= sign;
+    return p;
+  }
+
+  /**
+   * @param dt   seconds since last frame
+   * @param ctx  { moving, speed, heading, lookX, lookY }
+   *   moving   is the host moving her this frame
+   *   speed    movement speed in px/frame (sets her step rate)
+   *   heading  yaw she should face while moving (0 = toward camera, PI = away)
+   *   lookX/Y  -1..1, where she looks
+   */
+  update(dt, ctx = {}) {
+    const { moving = false, speed = 0, heading = null, lookX = 0, lookY = 0 } = ctx;
+    this.t += dt;
+    let st = this.state;
+    if (st.dur !== Infinity) {
+      st.t += dt;
+      if (st.t >= st.dur) {
+        this._finish(st);
+        st = this.state;
+      }
+    }
+
+    // idle <-> walk
+    if (!this.asleep && !this.busy) {
+      if (moving && st.name !== 'walk') { this._set('walk', Infinity); st = this.state; }
+      else if (!moving && st.name === 'walk') { this._set('idle', Infinity); st = this.state; }
+    }
+
+    // she sometimes grooms or chases her tail on her own
+    if (st.name === 'idle' && !this.asleep) {
+      this.idleT += dt;
+      if (this.ambient && this.idleT > this.nextAmbient) {
+        this.idleT = 0;
+        this.nextAmbient = 8 + Math.random() * 8;
+        if (Math.random() < 0.55) this.play('groom');
+        else this.play('spin', { side: Math.random() < 0.5 ? -1 : 1, turns: 1 + (Math.random() < 0.4 ? 1 : 0) });
+        st = this.state;
+      }
+    } else if (st.name !== 'idle') this.idleT = 0;
+
+    const n = st.name;
+    const t = st.t;
+    const pr = st.dur === Infinity ? 0 : t / st.dur;
+    const dir = this.dir;
+    let tp;
+    let lam = 10;
+    let yawT = this.yaw;
+    let air = 0;
+
+    switch (n) {
+      case 'walk': {
+        this.phase += dt * (5 + speed * 1.4);
+        tp = this._walkPose(this.phase);
+        tp.hy = clamp(lookX, -1, 1) * 0.2;
+        lam = 28;
+        if (heading !== null) {
+          yawT = heading;
+          if (Math.abs(Math.sin(heading)) > 0.5) this.dir = Math.sign(Math.sin(heading));
+        } else yawT = dir * SIDE_YAW;
+        break;
+      }
+      case 'sleep': {
+        tp = this._mirror(getPose('sleep'), -dir);
+        yawT = dir * 1.1;
+        lam = 6;
+        break;
+      }
+      case 'wake': {
+        if (pr < 0.55) {
+          tp = getPose('crouch'); // stretch with the bum in the air
+          tp.hubPitch = 0.38; tp.FN_h = tp.FP_h = -1.4; tp.FN_k = tp.FP_k = 0.1;
+          tp.eye = 1;
+        } else {
+          tp = getPose('sit');
+          air = Math.sin(((pr - 0.55) / 0.45) * Math.PI) * 0.5;
+        }
+        yawT = dir * 0.9;
+        break;
+      }
+      case 'happy': {
+        tp = getPose('sit');
+        tp.hr = Math.sin(pr * Math.PI * 4) * 0.22;
+        tp.ty = 0.9 + Math.sin(t * 25) * 0.25;
+        air = Math.sin(pr * Math.PI) * 0.35;
+        break;
+      }
+      case 'pounce': {
+        yawT = dir * SIDE_YAW;
+        lam = 16;
+        if (pr < 0.3) {
+          tp = getPose('crouch');
+          tp.hubYaw = Math.sin(t * 40) * 0.05; // bum wiggle before the leap
+        } else if (pr < 0.65) {
+          tp = getPose('leap');
+          air = Math.sin(((pr - 0.3) / 0.35) * Math.PI) * 1.6;
+        } else {
+          tp = getPose('swat');
+          tp.FN_h = -1.3 + Math.sin(((pr - 0.65) / 0.35) * Math.PI * 2) * 0.35;
+          if (!this._hit) { this._hit = true; this._emit('hit', 'pounce'); }
+        }
+        break;
+      }
+      case 'jump': {
+        lam = 16;
+        if (pr < 0.2) {
+          tp = getPose('crouch');
+          tp.sz = 1 - (pr / 0.2) * 0.12;
+        } else if (pr < 0.85) {
+          const q = (pr - 0.2) / 0.65;
+          tp = getPose('leap');
+          air = Math.sin(q * Math.PI) * 2.3;
+          this.spinYaw = easeInOut(q) * TAU;
+        } else {
+          tp = getPose('crouch');
+          this.spinYaw = 0;
+        }
+        yawT = dir * 0.9;
+        break;
+      }
+      case 'eat': {
+        tp = getPose('eat');
+        tp.hp = 0.85 + Math.sin(t * 10) * 0.1;
+        yawT = dir * SIDE_YAW;
+        break;
+      }
+      case 'groom': {
+        tp = getPose('groom');
+        tp.hp = 0.4 + Math.sin(t * 9) * 0.07;
+        tp.FP_k = -1.6 + Math.sin(t * 9) * 0.15;
+        tp.tongue = 0.5 + 0.5 * Math.sin(t * 9);
+        yawT = 0;
+        break;
+      }
+      case 'spin': {
+        const side = st.opt.side || 1;
+        const turns = st.opt.turns || 1;
+        this.phase += dt * 9;
+        tp = this._walkPose(this.phase);
+        tp.hy = side * 1.0; // head leads toward the tail
+        tp.t1 = 0.3; tp.ty = -side * 0.9; tp.ty2 = -side * 1.0; tp.ty3 = -side * 1.0;
+        lam = 24;
+        this.spinYaw = side * TAU * turns * easeInOut(pr);
+        break;
+      }
+      case 'back': {
+        tp = getPose('back');
+        if (pr > 0.15 && pr < 0.9) {
+          const w = 1 + (st.opt.boost ? 0.5 : 0);
+          tp.FN_h += Math.sin(t * 7) * 0.35 * w;
+          tp.FP_h += Math.sin(t * 7 + 1.2) * 0.35 * w;
+          tp.HN_k += Math.sin(t * 6 + 1) * 0.3 * w;
+          tp.HP_k += Math.sin(t * 6 + 2) * 0.3 * w;
+          tp.hr += Math.sin(t * 2) * 0.15;
+        }
+        if (pr > 0.9) tp = getPose('sit');
+        yawT = dir * 0.9;
+        lam = 6;
+        break;
+      }
+      default: { // idle, sitting
+        tp = getPose('sit');
+        tp.hy = clamp(lookX, -1, 1) * 0.35;
+        tp.hp += clamp(lookY, -1, 1) * 0.25;
+        tp.hr = Math.sin(this.t * 0.7) * 0.04;
+        yawT = clamp(lookX, -1, 1) * 0.5;
+      }
+    }
+
+    // ears twitch now and then
+    if (!this.asleep && this.t > this.twAt) {
+      this.twStart = this.t;
+      this.twAt = this.t + 3 + Math.random() * 4;
+      this.twSide = Math.random() < 0.5 ? 0 : 1;
+    }
+    const tw = this.t - this.twStart;
+    const twitch = tw < 0.3 ? Math.sin((tw / 0.3) * Math.PI * 3) * 0.15 : 0;
+
+    // blend toward the target pose
+    const p = this.p;
+    for (const key in tp) p[key] = damp(p[key], tp[key], lam, dt);
+    this.yaw += angleDelta(this.yaw, yawT) * (1 - Math.exp(-8 * dt));
+
+    // breathing + twitch go on top
+    const br = Math.sin(this.t * (this.asleep ? 1.3 : 2.2)) * (this.asleep ? 0.03 : 0.016);
+    const out = { ...p };
+    out.sx *= 1 + br * 0.5;
+    out.sz *= 1 + br;
+    out.eN += this.twSide === 0 ? twitch : 0;
+    out.eP -= this.twSide === 1 ? twitch : 0;
+
+    this.cat.apply(out);
+    this.cat.root.rotation.y = this.yaw + this.spinYaw;
+    const lift = this.cat.groundOffset(out);
+    this.cat.nodes.body.position.y = lift + air;
+    this.air = air;
+  }
 }

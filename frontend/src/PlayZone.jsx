@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { buildCat, buildBowl, clamp, damp, easeInOut, TAU } from './catModel3D';
+import { createCat, createBowl, CatActor, clamp } from './catModel3D';
 import './PlayZone3D.css';
 
 const BALL_R = 24;
@@ -8,13 +8,18 @@ const FLOOR_H = 18;
 const CAM_DIST = 10.5;
 const CAM_FOV = 32;
 const CAT_UNITS_TALL = 3.9;
+const ZMAX = 1.0; // how far toward the camera she walks when she comes to say hi
 
 /**
- * Play area shown at the end of each page, now with the 3D cat.
- * - drag the toy and let go: it rolls and bounces, the cat chases and pounces
- * - tap anywhere in the arena to drop the toy there
- * - tap the cat to pet her, double-tap to put her to sleep, tap again to wake her
- * - Feed, Jump, Drop toy, Wool/Ball and Sleep buttons below the arena
+ * Play area shown at the end of each page, with the 3D cat.
+ *
+ * She walks (side view and front view), pounces on the toy, sleeps curled up,
+ * flops on her back, licks her paw and sometimes spins around chasing her tail.
+ *
+ *  - drag the toy and let go: it rolls and bounces, she chases it
+ *  - tap anywhere in the arena to drop the toy there
+ *  - tap the cat: she flops on her back (tap again for more wiggles)
+ *  - double-tap the cat: she curls up and sleeps; tap her to wake her
  */
 export default function PlayZone() {
   const zoneRef = useRef(null);
@@ -27,16 +32,15 @@ export default function PlayZone() {
   const sim = useRef({
     bx: 300, by: 60, vx: 0, vy: 0,
     dragging: false, lastMoveT: 0,
-    cx: 120, dir: 1, cooldown: 0,
+    cx: 120, cz: 0, dir: 1, cooldown: 0,
     visible: false, rot: 0,
-    time: 0, mode: 'awake', act: null, queued: null,
-    walkPhase: 0, tailPhase: 0, twAt: 3, twStart: -9, twSide: 0,
+    idleFor: 0, greet: null, lastTap: 0, queued: null,
   });
 
   const [pounces, setPounces] = useState(0);
   const [hearts, setHearts] = useState([]);
   const [sleeping, setSleeping] = useState(false);
-  const [activity, setActivity] = useState(null);
+  const [activity, setActivity] = useState('idle');
   const [helpOpen, setHelpOpen] = useState(false);
   const [toy, setToy] = useState('wool');
   const [msg, setMsg] = useState('Drag the toy and let go. The cat will chase it.');
@@ -85,9 +89,10 @@ export default function PlayZone() {
     rim.position.set(-5, 4, -4);
     scene.add(rim);
 
-    const cat = buildCat();
+    const cat = createCat();
     scene.add(cat.root);
-    const bowl = buildBowl();
+    const actor = new CatActor(cat, { ambient: true });
+    const bowl = createBowl();
     bowl.group.visible = false;
     scene.add(bowl.group);
     const blob = new THREE.Mesh(
@@ -110,58 +115,62 @@ export default function PlayZone() {
     const ro = new ResizeObserver(resize);
     ro.observe(arena);
 
-    /* ---------- game actions ---------- */
-    const startAct = (type, dur, extra = {}) => {
-      s.act = { type, t0: s.time, dur, ...extra };
-      setActivity(type);
-    };
-    const stopAct = () => {
-      s.act = null;
-      setActivity(null);
-    };
     const geom = () => {
       const h = arena.clientHeight;
       const catH = clamp(h * 0.62, 130, 240);
       return { floor: h - FLOOR_H, catH, catSize: catH * 0.6 };
     };
+
+    /* ---------- game actions ---------- */
+    const wakeUp = () => {
+      actor.wake();
+      setSleeping(false);
+      setMsg('Big stretch!');
+    };
+    const ensureAwake = (fn) => {
+      if (actor.asleep) {
+        s.queued = fn;
+        wakeUp();
+      } else fn();
+    };
     const api = {
-      pet() {
-        const { floor, catH } = geom();
-        spawnHeart(s.cx, floor - catH * 0.85);
-        setMsg('Purr purr purr.');
-        if (!s.act) startAct('happy', 0.9);
-      },
-      jump() {
-        api.ensureAwake(() => {
-          setMsg('Boing!');
-          startAct('jump', 1.15);
+      feed() {
+        ensureAwake(() => {
+          s.greet = null;
+          setMsg('Crunch, crunch, crunch.');
+          actor.play('eat', { dir: s.dir });
         });
       },
-      feed() {
-        api.ensureAwake(() => {
-          setMsg('Crunch, crunch, crunch.');
-          startAct('eat', 4.2);
+      jump() {
+        ensureAwake(() => {
+          setMsg('Boing!');
+          actor.play('jump', { dir: s.dir });
+        });
+      },
+      groom() {
+        ensureAwake(() => {
+          setMsg('Time for a wash.');
+          actor.play('groom');
+        });
+      },
+      spin() {
+        ensureAwake(() => {
+          setMsg('Round and round she goes.');
+          actor.play('spin', { side: Math.random() < 0.5 ? -1 : 1, turns: 2 });
         });
       },
       sleep() {
-        stopAct();
-        s.mode = 'sleep';
+        s.greet = null;
+        actor.sleep();
         setSleeping(true);
         setMsg('Shh, she is asleep. Tap her to wake her up.');
       },
-      wake() {
-        if (s.mode !== 'sleep') return;
-        s.mode = 'awake';
-        setSleeping(false);
-        setMsg('Big stretch!');
-        startAct('wake', 1.5);
-      },
       toggleSleep() {
-        if (s.mode === 'sleep') api.wake();
+        if (actor.asleep) wakeUp();
         else api.sleep();
       },
       dropToy() {
-        api.ensureAwake(() => {
+        ensureAwake(() => {
           const w = arena.clientWidth;
           s.dragging = false;
           s.bx = BALL_R + Math.random() * (w - BALL_R * 2);
@@ -171,12 +180,6 @@ export default function PlayZone() {
           setMsg('Here it comes!');
         });
       },
-      ensureAwake(fn) {
-        if (s.mode === 'sleep') {
-          s.queued = fn;
-          api.wake();
-        } else fn();
-      },
       /* returns true when the tap landed on the cat */
       tapAt(clientX, clientY) {
         const r = arena.getBoundingClientRect();
@@ -185,42 +188,66 @@ export default function PlayZone() {
         camera.updateMatrixWorld();
         ray.setFromCamera(ndc, camera);
         if (!ray.intersectObject(cat.root, true).length) return false;
+
+        const { floor, catH } = geom();
         const now = performance.now();
-        const isDouble = now - (s.lastTap || 0) < 320;
+        const isDouble = now - s.lastTap < 320;
         s.lastTap = now;
-        if (s.mode === 'sleep') {
+
+        if (actor.asleep) {
           s.lastTap = 0;
-          api.wake();
-        } else if (s.act && s.act.type === 'wake') {
+          wakeUp();
+        } else if (actor.name === 'wake') {
           s.lastTap = 0;
         } else if (isDouble) {
           s.lastTap = 0;
           api.sleep();
-        } else api.pet();
+        } else {
+          spawnHeart(s.cx, floor - catH * 0.7);
+          if (actor.name === 'back') {
+            actor.boost();
+            setMsg('More belly rubs!');
+          } else {
+            s.greet = null;
+            if (actor.play('back', { dir: s.dir })) setMsg('She flops on her back. Belly rub time!');
+          }
+        }
         return true;
       },
     };
     apiRef.current = api;
 
-    const finishAct = (a) => {
-      stopAct();
-      if (a.type === 'eat') {
-        const { floor, catH } = geom();
-        spawnHeart(s.cx, floor - catH * 0.85);
-        setMsg('Full belly, happy cat.');
-      } else if (a.type === 'wake') {
-        if (s.queued) {
+    actor.onEvent = (type, name) => {
+      const { floor, catH, catSize } = geom();
+      if (type === 'hit') {
+        // the pounce lands: kick the toy away
+        if (Math.abs(s.bx - s.cx) < catSize * 1.3) {
+          s.vx = (Math.random() < 0.5 ? -1 : 1) * (5 + Math.random() * 4);
+          s.vy = -(9 + Math.random() * 4);
+        }
+        setPounces((p) => p + 1);
+        spawnHeart(s.bx, s.by - 30);
+      } else if (type === 'done') {
+        if (name === 'eat') {
+          spawnHeart(s.cx, floor - catH * 0.85);
+          setMsg('Full belly, happy cat.');
+        } else if (name === 'back') {
+          setMsg('Back on her feet.');
+        } else if (name === 'wake' && s.queued) {
           const q = s.queued;
           s.queued = null;
           q();
-        } else setMsg('Awake and ready to play!');
+        } else if (name === 'happy' && s.greet && s.greet.stage === 'hello') {
+          s.greet.stage = 'return';
+        }
       }
     };
 
     /* ---------- loop ---------- */
-    const V0 = { headRX: 0, headRY: 0, headRZ: 0, headDY: 0, headDZ: 0, lean: 0, sq: 0, eye: 1, tailAmp: 0.25, tailSpd: 1.6, earDroop: 0, faceY: 0, pawL: 0, pawR: 0, rootRY: 0 };
     const clock = new THREE.Clock();
     let raf = 0;
+    let lastName = '';
+    let lastAsleep = false;
 
     const tick = () => {
       raf = requestAnimationFrame(tick);
@@ -229,8 +256,6 @@ export default function PlayZone() {
         return;
       }
       const dt = Math.min(clock.getDelta(), 0.05);
-      s.time += dt;
-      const t = s.time;
       const w = arena.clientWidth;
       const h = arena.clientHeight;
       if (!w || !h) return;
@@ -256,144 +281,63 @@ export default function PlayZone() {
         s.rot += s.vx * 3;
       }
 
-      /* ---- act bookkeeping ---- */
-      let act = s.act;
-      let lt = act ? t - act.t0 : 0;
-      if (act && lt >= act.dur) {
-        finishAct(act);
-        act = s.act;
-        lt = act ? t - act.t0 : 0;
-      }
-      const free = s.mode === 'awake' && !act;
-
-      /* ---- cat chases the toy ---- */
+      /* ---- where is the cat going ---- */
       const dx = s.bx - s.cx;
-      const stopDist = s.dragging ? 110 : 20;
       let moving = false;
       let speed = 0;
-      if (free && Math.abs(dx) > stopDist) {
-        speed = Math.min(Math.abs(dx) * 0.04 + 1.2, 4.5);
-        s.cx += speed * Math.sign(dx);
-        s.dir = dx > 0 ? 1 : -1;
-        moving = true;
+      let heading = null;
+
+      if (actor.canMove) {
+        const g = s.greet;
+        if (g) {
+          if (s.dragging) g.stage = 'return';
+          if (g.stage === 'out') {
+            s.cz = Math.min(ZMAX, s.cz + 0.02); // walks toward the camera
+            moving = true; speed = 2; heading = 0;
+            if (s.cz >= ZMAX) {
+              g.stage = 'hello';
+              actor.play('happy');
+              spawnHeart(s.cx, floor - catH * 0.9);
+              setMsg('Hi there!');
+            }
+          } else if (g.stage === 'return') {
+            s.cz = Math.max(0, s.cz - 0.02); // walks away from the camera
+            moving = true; speed = 2; heading = Math.PI;
+            if (s.cz <= 0) s.greet = null;
+          }
+        } else if (s.cz > 0.02) {
+          s.cz = Math.max(0, s.cz - 0.025);
+          moving = true; speed = 2; heading = Math.PI;
+        } else {
+          const stopDist = s.dragging ? 110 : 20;
+          if (Math.abs(dx) > stopDist) {
+            speed = Math.min(Math.abs(dx) * 0.04 + 1.2, 4.5);
+            s.cx += speed * Math.sign(dx);
+            s.dir = dx > 0 ? 1 : -1;
+            moving = true;
+            heading = s.dir * 1.35;
+          }
+        }
       }
       s.cx = clamp(s.cx, catSize / 2, w - catSize / 2);
 
       s.cooldown = Math.max(0, s.cooldown - 1);
-      if (free && !s.dragging && s.cooldown === 0 && Math.abs(s.bx - s.cx) < catSize * 0.55 && s.by > floor - 110) {
+      if (actor.canMove && !s.greet && s.cz < 0.02 && !s.dragging && s.cooldown === 0 &&
+          Math.abs(s.bx - s.cx) < catSize * 0.8 && s.by > floor - 110) {
         s.cooldown = 70;
-        s.vx = (Math.random() < 0.5 ? -1 : 1) * (5 + Math.random() * 4);
-        s.vy = -(9 + Math.random() * 4);
-        setPounces((p) => p + 1);
-        spawnHeart(s.bx, s.by - 30);
-        startAct('pounce', 0.45);
-        act = s.act;
-        lt = 0;
+        s.dir = s.bx >= s.cx ? 1 : -1;
+        actor.play('pounce', { dir: s.dir });
       }
-      const p = act ? lt / act.dur : 0;
 
-      /* ---- animation targets ---- */
-      let hopY = 0, twirl = 0, sq = 0;
-      let headRX = 0, headRY = Math.sin(t * 0.45) * 0.1, headRZ = Math.sin(t * 0.7) * 0.04;
-      let headDY = 0, headDZ = 0, lean = 0, eye = 1, tailAmp = 0.25, tailSpd = 1.6, earDroop = 0;
-      let pawL = 0, pawR = 0, faceY = 0;
-      let breathAmp = 0.016, breathSpd = 2.2;
-
-      if (s.mode === 'sleep') {
-        eye = -1; headRX = 0.5; headRY = 0; headRZ = -0.22; headDY = -0.5; headDZ = 0.25; sq = 0.12;
-        breathAmp = 0.03; breathSpd = 1.3; tailAmp = 0.08; tailSpd = 0.6; earDroop = 0.25;
-      } else if (free) {
-        faceY = moving ? s.dir * 0.85 : clamp(dx / 300, -1, 1) * 0.4;
-        const headPxY = floor - catH * 0.59;
-        headRX = clamp((s.by - headPxY) / 300, -0.3, 0.35);
-        headRY = clamp(dx / 200, -1, 1) * 0.5 - faceY * 0.4;
-        if (moving) {
-          s.walkPhase += dt * (6 + speed * 1.5);
-          hopY = Math.abs(Math.sin(s.walkPhase)) * 0.12;
-          pawL = Math.sin(s.walkPhase) * 0.5;
-          pawR = -Math.sin(s.walkPhase) * 0.5;
-          tailAmp = 0.4; tailSpd = 4;
+      /* ---- say hi to the camera when nothing has happened for a while ---- */
+      const resting = Math.abs(s.vx) < 0.05 && Math.abs(s.vy) < 0.5 && !s.dragging;
+      if (actor.name === 'idle' && resting && !s.greet) {
+        s.idleFor += dt;
+        if (s.idleFor > 14) {
+          s.idleFor = 0;
+          s.greet = { stage: 'out' };
         }
-      }
-
-      if (act) {
-        switch (act.type) {
-          case 'pounce': {
-            const w2 = Math.sin(p * Math.PI);
-            hopY = w2 * 0.6; headRX = 0.35 * w2; pawL = pawR = -1.1 * w2; sq = 0.08 * w2;
-            faceY = s.dir * 0.5; tailAmp = 0.6; tailSpd = 6;
-            break;
-          }
-          case 'happy': {
-            hopY = Math.sin(p * Math.PI) * 0.35;
-            headRZ = Math.sin(p * Math.PI * 4) * 0.22;
-            tailAmp = 0.5; tailSpd = 6;
-            break;
-          }
-          case 'jump': {
-            const a0 = 0.2, a1 = 0.85;
-            if (p < a0) {
-              sq = (p / a0) * 0.22; headDY = -0.1 * (p / a0);
-            } else if (p < a1) {
-              const q = (p - a0) / (a1 - a0);
-              hopY = Math.sin(q * Math.PI) * 2.3;
-              sq = -Math.sin(q * Math.PI) * 0.12;
-              twirl = easeInOut(q) * TAU;
-              pawL = pawR = -Math.sin(q * Math.PI) * 0.9;
-              tailAmp = 0.6; tailSpd = 6;
-            } else {
-              sq = 0.2 * Math.sin(((p - a1) / (1 - a1)) * Math.PI);
-            }
-            break;
-          }
-          case 'eat': {
-            const ramp = clamp(Math.min(lt / 0.4, (act.dur - lt) / 0.4), 0, 1);
-            headRX = ramp * (0.5 + Math.sin(lt * 10) * 0.1);
-            headDY = -0.7 * ramp; headDZ = 0.7 * ramp; lean = 0.1 * ramp; headRY = 0; headRZ = 0;
-            tailAmp = 0.5; tailSpd = 5;
-            break;
-          }
-          case 'wake': {
-            if (p < 0.45) {
-              const q = Math.sin((p / 0.45) * Math.PI);
-              sq = -0.12 * q; headRX = -0.3 * q; pawL = pawR = -1.0 * q;
-            } else {
-              const q = (p - 0.45) / 0.55;
-              hopY = Math.sin(q * Math.PI) * 0.5;
-              headRZ = Math.sin(q * Math.PI * 3) * 0.15;
-            }
-            break;
-          }
-          default:
-            break;
-        }
-      }
-
-      /* ears twitch */
-      if (s.mode === 'awake' && t > s.twAt) {
-        s.twStart = t;
-        s.twAt = t + 3 + Math.random() * 4;
-        s.twSide = Math.random() < 0.5 ? 0 : 1;
-      }
-      const tw = t - s.twStart;
-      const twitch = tw < 0.3 ? Math.sin((tw / 0.3) * Math.PI * 3) * 0.15 : 0;
-
-      /* smooth */
-      const v = V0;
-      v.headRX = damp(v.headRX, headRX, 9, dt);
-      v.headRY = damp(v.headRY, headRY, 9, dt);
-      v.headRZ = damp(v.headRZ, headRZ, 9, dt);
-      v.headDY = damp(v.headDY, headDY, 9, dt);
-      v.headDZ = damp(v.headDZ, headDZ, 9, dt);
-      v.lean = damp(v.lean, lean, 9, dt);
-      v.sq = damp(v.sq, sq, 14, dt);
-      v.eye = damp(v.eye, eye, 12, dt);
-      v.tailAmp = damp(v.tailAmp, tailAmp, 5, dt);
-      v.tailSpd = damp(v.tailSpd, tailSpd, 5, dt);
-      v.earDroop = damp(v.earDroop, earDroop, 6, dt);
-      v.faceY = damp(v.faceY, faceY, 8, dt);
-      v.pawL = damp(v.pawL, pawL, 16, dt);
-      v.pawR = damp(v.pawR, pawR, 16, dt);
+      } else if (actor.name !== 'idle' && actor.name !== 'walk') s.idleFor = 0;
 
       /* ---- map pixels to the 3D scene ---- */
       const k = visH / h;
@@ -402,33 +346,45 @@ export default function PlayZone() {
       camera.position.set(0, camY, CAM_DIST);
       camera.lookAt(0, camY, 0);
       const wx = (s.cx - w / 2) * k;
+      const wz = s.cz * sc;
+      cat.root.position.set(wx, 0, wz);
+      cat.root.scale.setScalar(sc);
 
-      const br = Math.sin(t * breathSpd) * breathAmp;
-      cat.root.position.set(wx, hopY * sc, 0);
-      cat.root.scale.set(sc * (1 + v.sq * 0.5), sc * (1 - v.sq), sc * (1 + v.sq * 0.5));
-      cat.root.rotation.set(v.lean, twirl + v.faceY, 0);
-      cat.bodyGroup.scale.set(1 + br * 0.5, 1 + br, 1 + br * 0.5);
-      cat.head.position.set(0, 2.3 + v.headDY + br * 1.9, v.headDZ);
-      cat.head.rotation.set(v.headRX, v.headRY, v.headRZ);
-      cat.eyes.forEach((e) => (e.scale.y = v.eye));
-      cat.ears[0].rotation.z = 0.4 + v.earDroop + (s.twSide === 0 ? twitch : 0);
-      cat.ears[1].rotation.z = -(0.4 + v.earDroop) - (s.twSide === 1 ? twitch : 0);
-      cat.paws[0].rotation.x = v.pawL;
-      cat.paws[1].rotation.x = v.pawR;
-      s.tailPhase += dt * v.tailSpd;
-      cat.tail.rotation.y = Math.sin(s.tailPhase) * v.tailAmp;
+      const headPxY = floor - catH * 0.59;
+      actor.update(dt, {
+        moving,
+        speed,
+        heading,
+        lookX: clamp(dx / 250, -1, 1),
+        lookY: clamp((s.by - headPxY) / 300, -1, 1),
+      });
 
-      blob.position.x = wx;
-      blob.scale.setScalar(sc * 1.1);
-      blob.material.opacity = 0.3 * (1 - Math.min(hopY / 2.5, 0.7));
+      /* ---- UI state follows the cat ---- */
+      if (actor.name !== lastName) {
+        lastName = actor.name;
+        setActivity(lastName);
+      }
+      if (actor.asleep !== lastAsleep) {
+        lastAsleep = actor.asleep;
+        setSleeping(lastAsleep);
+      }
 
-      const bowlS = act && act.type === 'eat' ? clamp(Math.min(lt / 0.35, (act.dur - lt) / 0.4), 0, 1) : 0;
+      /* ---- shadow, bowl, zzz, toy ---- */
+      blob.position.set(wx, 0.01, wz);
+      blob.scale.setScalar(sc * 1.6);
+      blob.material.opacity = 0.3 * (1 - Math.min(actor.air / 2.5, 0.7));
+
+      let bowlS = 0;
+      if (actor.name === 'eat') {
+        const st = actor.state;
+        bowlS = clamp(Math.min(st.t / 0.35, (st.dur - st.t) / 0.4), 0, 1);
+        bowl.kibble.scale.y = Math.max(0.05, 1 - (st.t / st.dur) * 0.95);
+      }
       bowl.group.visible = bowlS > 0;
-      bowl.group.position.set(wx, 0, 1.55 * sc);
+      bowl.group.position.set(wx + s.dir * 2.35 * sc, 0, wz);
       bowl.group.scale.setScalar(Math.max(bowlS * sc, 0.0001));
-      bowl.kibble.scale.y = act && act.type === 'eat' ? Math.max(0.05, 1 - p * 0.95) : 1;
 
-      if (zzz) zzz.style.transform = `translate3d(${s.cx + catSize * 0.15}px, ${floor - catH * 0.95}px, 0)`;
+      if (zzz) zzz.style.transform = `translate3d(${s.cx + catSize * 0.2}px, ${floor - catH * 0.55}px, 0)`;
       ball.style.transform = `translate3d(${s.bx - BALL_R}px, ${s.by - BALL_R}px, 0) rotate(${s.rot}deg)`;
 
       renderer.render(scene, camera);
@@ -513,7 +469,7 @@ export default function PlayZone() {
         <span className="play-paw paw-2">🐾</span>
         <span className="play-paw paw-3">🐾</span>
 
-        <div className="pz-cat3d" ref={hostRef} role="img" aria-label="Interactive 3D cat. Tap to pet, double-tap to sleep." />
+        <div className="pz-cat3d" ref={hostRef} role="img" aria-label="Interactive 3D cat. Tap to give her a belly rub, double-tap to put her to sleep." />
         <div className={`pz-zzz${sleeping ? ' on' : ''}`} ref={zzzRef} aria-hidden="true">
           <span>z</span><span>z</span><span>z</span>
         </div>
@@ -555,6 +511,8 @@ export default function PlayZone() {
       <div className="pz-actions">
         <button type="button" onClick={call('feed')} aria-pressed={activity === 'eat'}>🍗 Feed</button>
         <button type="button" onClick={call('jump')} aria-pressed={activity === 'jump'}>🦘 Jump</button>
+        <button type="button" onClick={call('groom')} aria-pressed={activity === 'groom'}>👅 Wash</button>
+        <button type="button" onClick={call('spin')} aria-pressed={activity === 'spin'}>🌀 Spin</button>
         <button type="button" onClick={call('dropToy')}>⬇️ Drop toy</button>
         <button type="button" onClick={() => setToy((t) => (t === 'wool' ? 'ball' : 'wool'))}>
           {toy === 'wool' ? '⚽ Use ball' : '🧶 Use wool'}
@@ -571,12 +529,13 @@ export default function PlayZone() {
         <div className="pz-help" id="pz-help">
           <h3>How to play</h3>
           <ul>
-            <li><b>Drag the toy</b> and let go. It rolls and bounces, and the cat chases it.</li>
+            <li><b>Drag the toy</b> and let go. It rolls and bounces, and the cat chases it, then crouches and pounces.</li>
             <li><b>Tap the arena</b> to drop the toy where you tapped.</li>
-            <li><b>Tap the cat</b> to pet her.</li>
-            <li><b>Double-tap the cat</b> and she curls up to sleep.</li>
-            <li><b>Tap her while she sleeps</b> and she wakes, stretches and goes back to playing.</li>
-            <li><b>Feed</b> brings out a bowl. <b>Jump</b> makes her hop and twirl.</li>
+            <li><b>Tap the cat</b> and she flops on her back for a belly rub. Tap again for more wiggles.</li>
+            <li><b>Double-tap the cat</b> and she curls up to sleep. Tap her to wake her.</li>
+            <li><b>Feed</b> brings out a bowl. <b>Jump</b> is a big hop with a twirl.</li>
+            <li><b>Wash</b> makes her lick her paw. <b>Spin</b> makes her revolve, chasing her tail. She does both on her own now and then.</li>
+            <li>If you leave her alone for a while she walks up to the screen to say hi.</li>
             <li><b>Use ball / Use wool</b> swaps the toy.</li>
           </ul>
         </div>
