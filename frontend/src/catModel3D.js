@@ -19,6 +19,117 @@ export const angleDelta = (a, b) => {
 
 export const getPose = (name) => ({ ...POSE_DATA.default, ...(POSE_DATA.poses[name] || {}) });
 
+
+/* ------------------------------------------------------------------ *
+ *  calico fur: white underside / chest / muzzle / paws, ginger patches
+ *  with brown tabby stripes on the back, striped forehead, ringed tail
+ * ------------------------------------------------------------------ */
+const hash3 = (x, y, z) => {
+  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 1274126177)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+};
+const vnoise = (x, y, z) => {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  let fx = x - ix, fy = y - iy, fz = z - iz;
+  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+  const c = (dx, dy, dz) => hash3(ix + dx, iy + dy, iz + dz);
+  const L = (a, b, t) => a + (b - a) * t;
+  return L(
+    L(L(c(0, 0, 0), c(1, 0, 0), fx), L(c(0, 1, 0), c(1, 1, 0), fx), fy),
+    L(L(c(0, 0, 1), c(1, 0, 1), fx), L(c(0, 1, 1), c(1, 1, 1), fx), fy),
+    fz
+  );
+};
+const fbm = (x, y, z) => 0.65 * vnoise(x, y, z) + 0.35 * vnoise(x * 2.03 + 17, y * 2.03 + 17, z * 2.03 + 17);
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const rgb = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
+const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const FUR = {
+  white: rgb(0xfbf6ee), cream: rgb(0xf3e4cc), ginger: rgb(0xd9995c),
+  amber: rgb(0xc4763a), brown: rgb(0x7a5436), dark: rgb(0x4f3522),
+};
+
+/** colour of the fur at a point of the rig in its rest pose (x lateral, y up, z forward) */
+function furColor(part, x, y, z, hc) {
+  const n1 = fbm(x * 1.7 + 3.1, y * 1.7 + 1.3, z * 1.7 + 7.7);
+  const n2 = fbm(x * 5 + 11, y * 5 + 5, z * 5 + 2);
+  const base = mixc(FUR.white, FUR.cream, n2 * 0.35);
+  if (part === 'tuft' || part === 'white') return base;
+  if (part === 'torso' || part === 'haunch') {
+    const chest = sstep(1.35, 1.85, z) * (1 - sstep(0.3, 0.7, y));
+    const m = n1 * 0.7 + 0.33 + y * 0.5 - chest + (part === 'haunch' && Math.abs(x) > 0.45 ? 0.15 : 0);
+    const o = sstep(0.58, 0.7, m);
+    const s = sstep(0.62, 0.82, Math.sin(z * 11 + n2 * 4 + x * 3) * 0.5 + 0.5);
+    let patch = mixc(FUR.ginger, FUR.brown, s * 0.7 * (0.5 + 0.5 * sstep(0, 0.5, y + 0.3)));
+    patch = mixc(patch, FUR.amber, n2 * 0.3);
+    return mixc(base, patch, o);
+  }
+  if (part === 'hindUp') {
+    const m = sstep(-0.8, -0.4, y) * (0.55 + 0.7 * n1);
+    return mixc(base, mixc(FUR.ginger, FUR.amber, n2 * 0.4), sstep(0.35, 0.5, m));
+  }
+  if (part === 'tail') {
+    const u = clamp((0.02 - z) / 1.35, 0, 1);
+    let c = mixc(FUR.ginger, FUR.brown, sstep(0.1, 1, u) * 0.85);
+    const ring = Math.sin(u * 26 + n2 * 2) * 0.5 + 0.5;
+    c = mixc(c, FUR.dark, sstep(0.72, 0.92, ring) * 0.45);
+    return mixc(c, FUR.dark, sstep(0.85, 1, u) * 0.5);
+  }
+  const hx = x - hc.x, hy = y - hc.y, hz = z - hc.z;
+  if (part === 'ear') {
+    return mixc(mixc(FUR.ginger, FUR.amber, n2 * 0.4), FUR.brown, sstep(1.05, 1.55, hy) * 0.8);
+  }
+  if (part === 'head') {
+    const ex = hx / 1.25, ey = hy / 0.93, ez = hz / 1.02;
+    const top = ey * 0.9 + 0.25 * (n1 - 0.5) - 0.35 * Math.max(ez - 0.2, 0) * (1 - sstep(0.55, 0.9, ey));
+    const o = sstep(0.15, 0.3, top);
+    let st = 0;
+    if (ey > 0.2 && ez > 0.1 && Math.abs(hx) >= 0.1) {
+      st = sstep(0.78, 0.92, Math.abs(Math.sin(hx * 13 + n2 * 1.5))) * sstep(0.2, 0.45, ey);
+    }
+    void ex;
+    return mixc(base, mixc(mixc(FUR.ginger, FUR.amber, n2 * 0.3), FUR.brown, st * 0.8), o);
+  }
+  return base;
+}
+
+const partOf = (node, sh) => {
+  if (sh.paint === 'tuft') return 'tuft';
+  if (node === 'torso') return 'torso';
+  if (node.startsWith('haunch')) return 'haunch';
+  if (node.startsWith('tail')) return 'tail';
+  if (node === 'head') return 'head';
+  if (node.startsWith('ear')) return 'ear';
+  if (node.endsWith('_hip') && node[0] === 'H') return 'hindUp';
+  return 'white';
+};
+const FLUFF = { torso: 0.035, haunch: 0.03, tail: 0.05, head: 0.025, white: 0.02, hindUp: 0.02, ear: 0, tuft: 0 };
+
+/** bake the fur pattern into vertex colours and roughen the silhouette a little */
+function paintFur(mesh, part, hc) {
+  const geo = mesh.geometry;
+  const pos = geo.attributes.position;
+  const nor = geo.attributes.normal;
+  const colors = new Float32Array(pos.count * 3);
+  const v = new THREE.Vector3();
+  const amp = FLUFF[part] || 0;
+  const disp = [];
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+    const c = furColor(part, v.x, v.y, v.z, hc);
+    colors[i * 3] = c[0]; colors[i * 3 + 1] = c[1]; colors[i * 3 + 2] = c[2];
+    disp.push(amp ? (fbm(v.x * 8, v.y * 8, v.z * 8) - 0.5) * 2 * amp : 0);
+  }
+  if (amp) {
+    for (let i = 0; i < pos.count; i++) {
+      pos.setXYZ(i, pos.getX(i) + nor.getX(i) * disp[i], pos.getY(i) + nor.getY(i) * disp[i], pos.getZ(i) + nor.getZ(i) * disp[i]);
+    }
+    pos.needsUpdate = true;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
 function makeFurTexture() {
   const size = 256;
   const c = document.createElement('canvas');
@@ -62,18 +173,24 @@ function geometryFor(sh) {
  * ------------------------------------------------------------------ */
 export function createCat() {
   const M = {
-    fur: new THREE.MeshStandardMaterial({ color: 0xf5e6b9, roughness: 1, bumpMap: makeFurTexture(), bumpScale: 2 }),
-    pink: new THREE.MeshStandardMaterial({ color: 0xee9a8c, roughness: 0.85 }),
+    fur: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, bumpMap: makeFurTexture(), bumpScale: 2 }),
+    pink: new THREE.MeshStandardMaterial({ color: 0xe9a39c, roughness: 0.85 }),
     cheek: new THREE.MeshStandardMaterial({ color: 0xf2b4c2, roughness: 1 }),
     ink: new THREE.MeshStandardMaterial({ color: 0x2a1b1d, roughness: 0.6 }),
-    whisker: new THREE.MeshStandardMaterial({ color: 0x4a3433, roughness: 0.7 }),
-    nose: new THREE.MeshStandardMaterial({ color: 0xb4544c, roughness: 0.5 }),
+    whisker: new THREE.MeshStandardMaterial({ color: 0xd9cfc4, roughness: 0.7 }),
+    nose: new THREE.MeshStandardMaterial({ color: 0xe58aa0, roughness: 0.5 }),
     leaf: new THREE.MeshStandardMaterial({ color: 0x3f9a4b, roughness: 0.6 }),
     tongue: new THREE.MeshStandardMaterial({ color: 0xf07885, roughness: 0.6 }),
+    eyeRim: new THREE.MeshStandardMaterial({ color: 0x2b1d12, roughness: 0.4 }),
+    iris: new THREE.MeshStandardMaterial({ color: 0x7cb342, roughness: 0.3 }),
+    iris2: new THREE.MeshStandardMaterial({ color: 0xb7d75a, roughness: 0.3 }),
+    pupil: new THREE.MeshStandardMaterial({ color: 0x0b0b0b, roughness: 0.2 }),
+    shine: new THREE.MeshBasicMaterial({ color: 0xffffff }),
   };
 
   const root = new THREE.Group();
   const nodes = { root };
+  const furMeshes = [];
   for (const nd of SPEC.nodes) {
     const g = new THREE.Group();
     g.name = nd.name;
@@ -90,8 +207,14 @@ export function createCat() {
       if (sh.scale) mesh.scale.set(...sh.scale);
       mesh.castShadow = sh.shadow !== false;
       g.add(mesh);
+      if (sh.m === 'fur') furMeshes.push({ mesh, part: partOf(nd.name, sh) });
     }
   }
+
+  // paint the calico pattern in the rest pose, before any joint moves
+  root.updateMatrixWorld(true);
+  const headRest = nodes.head.getWorldPosition(new THREE.Vector3());
+  for (const f of furMeshes) paintFur(f.mesh, f.part, headRest);
 
   const anchors = SPEC.anchors.map(([name, pos, r, key]) => ({
     node: nodes[name],
@@ -126,7 +249,15 @@ export function createCat() {
     nodes.head.position.set(0, p.hUp, p.hFwd);
     nodes.earN.rotation.z = p.eN;
     nodes.earP.rotation.z = p.eP;
-    nodes.eyeN.scale.y = nodes.eyeP.scale.y = p.eye;
+    // eye: 1 = open, 0 = closed (sleeping, lid line curves down),
+    // -1 = happy closed (lid line curves up)
+    const open = clamp(p.eye, 0, 1);
+    const lid = p.eye >= 0 ? -1 : clamp(-1 + 2 * -p.eye, -1, 1);
+    for (const e of ['N', 'P']) {
+      nodes['eyeball' + e].scale.y = Math.max(open, 0.04);
+      nodes['eyeball' + e].visible = open > 0.05;
+      nodes['lid' + e].scale.y = (1 - open) * lid;
+    }
     nodes.tongue.scale.setScalar(Math.max(p.tongue, 0.001));
   }
 
@@ -204,6 +335,8 @@ export class CatActor {
     this.twAt = 3;
     this.twStart = -9;
     this.twSide = 0;
+    this.blinkAt = 2;
+    this.blinkStart = -9;
     this._hit = false;
     this.onEvent = null; // (type, name) => void   types: 'done', 'hit'
   }
@@ -342,7 +475,7 @@ export class CatActor {
         if (pr < 0.55) {
           tp = getPose('crouch'); // stretch with the bum in the air
           tp.hubPitch = 0.38; tp.FN_h = tp.FP_h = -1.4; tp.FN_k = tp.FP_k = 0.1;
-          tp.eye = 1;
+          tp.eye = pr < 0.35 ? 0 : 1; // still sleepy at first
         } else {
           tp = getPose('sit');
           air = Math.sin(((pr - 0.55) / 0.45) * Math.PI) * 0.5;
@@ -352,6 +485,7 @@ export class CatActor {
       }
       case 'happy': {
         tp = getPose('sit');
+        tp.eye = -1; // happy eyes
         tp.hr = Math.sin(pr * Math.PI * 4) * 0.22;
         tp.ty = 0.9 + Math.sin(t * 25) * 0.25;
         air = Math.sin(pr * Math.PI) * 0.35;
@@ -455,7 +589,12 @@ export class CatActor {
 
     // breathing + twitch go on top
     const br = Math.sin(this.t * (this.asleep ? 1.3 : 2.2)) * (this.asleep ? 0.03 : 0.016);
+    if (!this.asleep && this.t > this.blinkAt) {
+      this.blinkStart = this.t;
+      this.blinkAt = this.t + 2.5 + Math.random() * 3.5;
+    }
     const out = { ...p };
+    if (this.t - this.blinkStart < 0.14 && p.eye > 0.5) out.eye = 0; // blink
     out.sx *= 1 + br * 0.5;
     out.sz *= 1 + br;
     out.eN += this.twSide === 0 ? twitch : 0;
