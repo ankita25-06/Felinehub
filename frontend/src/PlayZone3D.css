@@ -82,3 +82,12 @@
 @media (prefers-reduced-motion: reduce) {
   .pz-zzz span { animation-duration: 0.01s; }
 }
+
+.pz-credit {
+  margin: 1rem auto 0;
+  max-width: 560px;
+  text-align: center;
+  font-size: 0.78rem;
+  color: #567C8D;
+}
+.pz-credit a { color: inherit; text-decoration: underline; }

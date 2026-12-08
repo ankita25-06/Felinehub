@@ -1,6 +1,18 @@
 import * as THREE from 'three';
 import SPEC from './catRig.json';
 import POSE_DATA from './catPoses.json';
+import meshUrl from './catMesh.bin?url';
+import bodyTexUrl from './catBody.jpg?url';
+import tailTexUrl from './catTail.webp?url';
+
+/*
+ *  Cat model: "Munchkin Cat" by Nyilonelycompany
+ *  https://sketchfab.com/3d-models/munchkin-cat-58873374a64d482ca1ad7130c2f7e586
+ *  Licensed CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/)
+ *  Modified: the mesh was re-aligned, rigged to a skeleton and its textures compressed.
+ *  This adapted model (catMesh.bin, catBody.jpg, catTail.webp, catRig.json) is shared
+ *  under the same CC BY-NC-SA 4.0 license.
+ */
 
 /* ------------------------------------------------------------------ *
  *  helpers
@@ -16,192 +28,81 @@ export const angleDelta = (a, b) => {
   if (d < -Math.PI) d += TAU;
   return d;
 };
-
 export const getPose = (name) => ({ ...POSE_DATA.default, ...(POSE_DATA.poses[name] || {}) });
 
+/* where the head sits on the neck at rest (matches the skeleton the skin was built on) */
+const HEAD_REST = SPEC.nodes.find((n) => n.name === 'head').pos;
 
 /* ------------------------------------------------------------------ *
- *  cosy "Heartopia"-style tabby: cream-white body, soft taupe tabby
- *  saddle with stripes on the back, striped forehead, white muzzle /
- *  chest / paws and a fluffy orange-brown ringed tail
+ *  assets: one small binary (mesh + skin weights) and two textures
  * ------------------------------------------------------------------ */
-const hash3 = (x, y, z) => {
-  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 1274126177)) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
-};
-const vnoise = (x, y, z) => {
-  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
-  let fx = x - ix, fy = y - iy, fz = z - iz;
-  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
-  const c = (dx, dy, dz) => hash3(ix + dx, iy + dy, iz + dz);
-  const L = (a, b, t) => a + (b - a) * t;
-  return L(
-    L(L(c(0, 0, 0), c(1, 0, 0), fx), L(c(0, 1, 0), c(1, 1, 0), fx), fy),
-    L(L(c(0, 0, 1), c(1, 0, 1), fx), L(c(0, 1, 1), c(1, 1, 1), fx), fy),
-    fz
-  );
-};
-const fbm = (x, y, z) => 0.65 * vnoise(x, y, z) + 0.35 * vnoise(x * 2.03 + 17, y * 2.03 + 17, z * 2.03 + 17);
-const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-const rgb = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-
-// change these hex values to re-colour the cat
-const FUR = {
-  white: rgb(0xfdf8f1),   // chest, muzzle, paws
-  cream: rgb(0xf4e8d9),   // soft shading on the white fur
-  ginger: rgb(0xe0c9b0),  // light tan (tabby base)
-  amber: rgb(0xc2a48b),   // taupe
-  brown: rgb(0x8d6f5d),   // tabby stripes
-  dark: rgb(0x5f4a3f),    // tail rings / tail tip
-  orange: rgb(0xd9a070),  // warm orange-brown of the tail
-};
-
-/** colour of the fur at a point of the rig in its rest pose (x lateral, y up, z forward) */
-function furColor(part, x, y, z, hc) {
-  const n1 = fbm(x * 1.7 + 3.1, y * 1.7 + 1.3, z * 1.7 + 7.7);
-  const n2 = fbm(x * 5 + 11, y * 5 + 5, z * 5 + 2);
-  const base = mixc(FUR.white, FUR.cream, n2 * 0.35);
-  if (part === 'tuft' || part === 'white') return base;
-  if (part === 'torso' || part === 'haunch') {
-    // mostly white underneath, a tabby "saddle" on the back
-    const chest = sstep(1.35, 1.85, z) * (1 - sstep(0.3, 0.7, y));
-    const m = n1 * 0.5 + 0.1 + y * 0.9 - chest + (part === 'haunch' && Math.abs(x) > 0.45 ? 0.1 : 0);
-    const o = sstep(0.55, 0.68, m);
-    const s = sstep(0.62, 0.82, Math.sin(z * 11 + n2 * 4 + x * 3) * 0.5 + 0.5);
-    let patch = mixc(FUR.ginger, FUR.brown, s * 0.75);
-    patch = mixc(patch, FUR.amber, n2 * 0.25);
-    return mixc(base, patch, o);
+let assetsPromise = null;
+export function loadCat() {
+  if (!assetsPromise) {
+    const loader = new THREE.TextureLoader();
+    const tex = (url) =>
+      loader.loadAsync(url).then((t) => {
+        t.flipY = false; // UVs follow the glTF convention
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = 4;
+        return t;
+      });
+    assetsPromise = Promise.all([fetch(meshUrl).then((r) => r.arrayBuffer()), tex(bodyTexUrl), tex(tailTexUrl)]).then(
+      ([buf, bodyTex, tailTex]) => {
+        const hdrLen = new DataView(buf).getUint32(0, true);
+        const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hdrLen)));
+        const base = 4 + hdrLen;
+        const part = (k, Ctor, n) => new Ctor(buf, base + meta.offsets[k][0], n);
+        const nV = meta.nV;
+        const w8 = part('w4', Uint8Array, nV * 4);
+        const skinW = new Float32Array(nV * 4);
+        for (let i = 0; i < nV * 4; i++) skinW[i] = w8[i] / 255;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(part('pos', Float32Array, nV * 3)), 3));
+        geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(part('nor', Float32Array, nV * 3)), 3));
+        geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(part('uv', Float32Array, nV * 2)), 2));
+        geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(Uint16Array.from(part('idx4', Uint8Array, nV * 4)), 4));
+        geo.setAttribute('skinWeight', new THREE.BufferAttribute(skinW, 4));
+        geo.setIndex(new THREE.BufferAttribute(new Uint16Array(part('faces', Uint16Array, meta.nF * 3)), 1));
+        // the tail strands come first in the index list (own texture with transparency)
+        geo.addGroup(0, meta.nTailF * 3, 0);
+        geo.addGroup(meta.nTailF * 3, (meta.nF - meta.nTailF) * 3, 1);
+        return { geometry: geo, bones: meta.bones, bodyTex, tailTex };
+      }
+    );
   }
-  if (part === 'hindUp') {
-    const m = sstep(-0.8, -0.4, y) * (0.55 + 0.7 * n1);
-    return mixc(base, mixc(FUR.ginger, FUR.amber, n2 * 0.4), sstep(0.35, 0.5, m));
-  }
-  if (part === 'tail') {
-    const u = clamp((0.02 - z) / 1.35, 0, 1);
-    let c = mixc(FUR.orange, FUR.brown, sstep(0.1, 1, u) * 0.7);
-    const ring = Math.sin(u * 26 + n2 * 2) * 0.5 + 0.5;
-    c = mixc(c, FUR.dark, sstep(0.72, 0.92, ring) * 0.55);
-    return mixc(c, FUR.dark, sstep(0.9, 1, u) * 0.45);
-  }
-  const hx = x - hc.x, hy = y - hc.y, hz = z - hc.z;
-  if (part === 'ear') {
-    return mixc(base, mixc(FUR.ginger, FUR.amber, n2 * 0.4), sstep(1.05, 1.55, hy) * 0.6);
-  }
-  if (part === 'head') {
-    const ey = hy / 0.93, ez = hz / 1.02;
-    const top = ey * 0.9 + 0.25 * (n1 - 0.5) - 0.35 * Math.max(ez - 0.2, 0) * (1 - sstep(0.55, 0.9, ey));
-    const o = sstep(0.2, 0.36, top);
-    let st = 0;
-    if (ey > 0.2 && ez > 0.1 && Math.abs(hx) >= 0.1) {
-      st = sstep(0.8, 0.93, Math.abs(Math.sin(hx * 13 + n2 * 1.5))) * sstep(0.25, 0.5, ey);
-    }
-    const patch = mixc(mixc(FUR.ginger, FUR.amber, n2 * 0.3), FUR.brown, st * 0.75);
-    return mixc(base, patch, o * 0.9);
-  }
-  return base;
-}
-
-const partOf = (node, sh) => {
-  if (sh.paint === 'tuft') return 'tuft';
-  if (node === 'torso') return 'torso';
-  if (node.startsWith('haunch')) return 'haunch';
-  if (node.startsWith('tail')) return 'tail';
-  if (node === 'head') return 'head';
-  if (node.startsWith('ear')) return 'ear';
-  if (node.endsWith('_hip') && node[0] === 'H') return 'hindUp';
-  return 'white';
-};
-const FLUFF = { torso: 0.035, haunch: 0.03, tail: 0.05, head: 0.025, white: 0.02, hindUp: 0.02, ear: 0, tuft: 0 };
-
-/** bake the fur pattern into vertex colours and roughen the silhouette a little */
-function paintFur(mesh, part, hc) {
-  const geo = mesh.geometry;
-  const pos = geo.attributes.position;
-  const nor = geo.attributes.normal;
-  const colors = new Float32Array(pos.count * 3);
-  const v = new THREE.Vector3();
-  const amp = FLUFF[part] || 0;
-  const disp = [];
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
-    const c = furColor(part, v.x, v.y, v.z, hc);
-    colors[i * 3] = c[0]; colors[i * 3 + 1] = c[1]; colors[i * 3 + 2] = c[2];
-    disp.push(amp ? (fbm(v.x * 8, v.y * 8, v.z * 8) - 0.5) * 2 * amp : 0);
-  }
-  if (amp) {
-    for (let i = 0; i < pos.count; i++) {
-      pos.setXYZ(i, pos.getX(i) + nor.getX(i) * disp[i], pos.getY(i) + nor.getY(i) * disp[i], pos.getZ(i) + nor.getZ(i) * disp[i]);
-    }
-    pos.needsUpdate = true;
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-}
-
-function makeFurTexture() {
-  const size = 256;
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const ctx = c.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const v = 110 + Math.random() * 145;
-    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-    img.data[i + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(5, 5);
-  return tex;
+  return assetsPromise;
 }
 
 function geometryFor(sh) {
   switch (sh.t) {
-    case 'sphere': return new THREE.SphereGeometry(sh.r, 32, 24);
-    case 'capsule': return new THREE.CapsuleGeometry(sh.r, sh.len, 6, 16);
-    case 'cone': return new THREE.ConeGeometry(sh.r, sh.h, 24);
-    case 'cyl': return new THREE.CylinderGeometry(sh.rt, sh.rb, sh.h, 16);
-    case 'lathe': {
-      const pts = new THREE.SplineCurve(sh.profile.map((p) => new THREE.Vector2(p[0], p[1]))).getPoints(40);
-      return new THREE.LatheGeometry(pts, 48);
-    }
+    case 'sphere': return new THREE.SphereGeometry(sh.r, 24, 18);
     case 'tube': {
       const v = sh.pts.map((p) => new THREE.Vector3(...p));
       const curve = v.length === 3 ? new THREE.QuadraticBezierCurve3(v[0], v[1], v[2]) : new THREE.CatmullRomCurve3(v);
-      return new THREE.TubeGeometry(curve, sh.seg, sh.r, 8, false);
+      return new THREE.TubeGeometry(curve, sh.seg, sh.r, 6, false);
     }
     default: throw new Error('unknown shape ' + sh.t);
   }
 }
 
 /* ------------------------------------------------------------------ *
- *  the cat rig: a jointed skeleton (spine, 4 two-bone legs, 3-bone
- *  tail, neck + head).  Every behaviour is just a set of joint angles.
+ *  the cat: skeleton + skinned, textured body + rigid face details
+ *  (eyelids, whiskers, tongue).  Every behaviour is a set of joint
+ *  angles written onto the skeleton.
  * ------------------------------------------------------------------ */
-export function createCat() {
+export function createCat(assets) {
   const M = {
-    fur: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, bumpMap: makeFurTexture(), bumpScale: 2 }),
-    pink: new THREE.MeshStandardMaterial({ color: 0xf2a7ad, roughness: 0.85 }),   // inside of the ears
-    cheek: new THREE.MeshStandardMaterial({ color: 0xf8b9bc, roughness: 1 }),     // blush
-    ink: new THREE.MeshStandardMaterial({ color: 0x3b2523, roughness: 0.6 }),     // mouth + closed-eye lines
-    whisker: new THREE.MeshStandardMaterial({ color: 0xfaf6f0, roughness: 0.7 }),
-    nose: new THREE.MeshStandardMaterial({ color: 0xeb8a98, roughness: 0.5 }),
-    leaf: new THREE.MeshStandardMaterial({ color: 0x3f9a4b, roughness: 0.6 }),
-    tongue: new THREE.MeshStandardMaterial({ color: 0xf07885, roughness: 0.6 }),
-    eyeRim: new THREE.MeshStandardMaterial({ color: 0x120d0c, roughness: 0.4 }),     // dark edge of the eye
-    iris: new THREE.MeshStandardMaterial({ color: 0x1d1413, roughness: 0.3 }),     // near-black layer
-    iris2: new THREE.MeshStandardMaterial({ color: 0x33241f, roughness: 0.3 }),    // soft warm glow at the bottom of the eye
-    pupil: new THREE.MeshPhysicalMaterial({ color: 0x0a0707, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05 }), // big glossy black eye
-    shine: new THREE.MeshBasicMaterial({ color: 0xffffff }),                       // sparkle highlights
+    lid: new THREE.MeshStandardMaterial({ color: 0x1b1613, roughness: 0.9 }),
+    lidline: new THREE.MeshStandardMaterial({ color: 0xc9b89c, roughness: 0.8 }),
+    whisker: new THREE.MeshStandardMaterial({ color: 0xf0ece4, roughness: 0.6 }),
+    tongue: new THREE.MeshStandardMaterial({ color: 0xe8707e, roughness: 0.5 }),
   };
 
   const root = new THREE.Group();
   const nodes = { root };
-  const furMeshes = [];
   for (const nd of SPEC.nodes) {
-    const g = new THREE.Group();
+    const g = nd.bone ? new THREE.Bone() : new THREE.Group();
     g.name = nd.name;
     g.rotation.order = nd.order;
     g.position.set(...nd.pos);
@@ -214,16 +115,19 @@ export function createCat() {
       if (sh.pos) mesh.position.set(...sh.pos);
       if (sh.rot) mesh.rotation.set(...sh.rot);
       if (sh.scale) mesh.scale.set(...sh.scale);
-      mesh.castShadow = sh.shadow !== false;
       g.add(mesh);
-      if (sh.m === 'fur') furMeshes.push({ mesh, part: partOf(nd.name, sh) });
     }
   }
 
-  // paint the tabby pattern in the rest pose, before any joint moves
+  // skinned body: group 0 = tail strands (cut-out), group 1 = the body
   root.updateMatrixWorld(true);
-  const headRest = nodes.head.getWorldPosition(new THREE.Vector3());
-  for (const f of furMeshes) paintFur(f.mesh, f.part, headRest);
+  const skeleton = new THREE.Skeleton(assets.bones.map((n) => nodes[n]));
+  const bodyMat = new THREE.MeshStandardMaterial({ map: assets.bodyTex, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
+  const tailMat = new THREE.MeshStandardMaterial({ map: assets.tailTex, roughness: 1, metalness: 0, alphaTest: 0.5, side: THREE.DoubleSide });
+  const skinned = new THREE.SkinnedMesh(assets.geometry, [tailMat, bodyMat]);
+  skinned.frustumCulled = false;
+  root.add(skinned);
+  skinned.bind(skeleton, new THREE.Matrix4());
 
   const anchors = SPEC.anchors.map(([name, pos, r, key]) => ({
     node: nodes[name],
@@ -240,7 +144,7 @@ export function createCat() {
   function apply(p) {
     nodes.hub.rotation.set(p.hubPitch, p.hubYaw, p.hubRoll);
     nodes.hub.position.z = p.hubZ;
-    nodes.torso.scale.set(p.sx, p.sl, p.sz);
+    nodes.torsoB.scale.set(p.sx, p.sz, p.sl); // squash and stretch: lateral, vertical, length
     for (const k of ['FN', 'FP', 'HN', 'HP']) {
       const splay = k[0] === 'F' ? p.splayF : p.splayH;
       nodes[k + '_hip'].rotation.set(p[k + '_h'], 0, (k[1] === 'N' ? -1 : 1) * splay);
@@ -255,17 +159,18 @@ export function createCat() {
     eHead.set(p.hp, p.hy, p.hr, 'YXZ');
     qHead.setFromEuler(eHead);
     nodes.neck.quaternion.copy(nodes.hub.quaternion).invert().multiply(qHead);
-    nodes.head.position.set(0, p.hUp, p.hFwd);
+    nodes.head.position.set(HEAD_REST[0], HEAD_REST[1] + (p.hUp - 0.35) * 0.6, HEAD_REST[2] + (p.hFwd - 0.45) * 0.6);
     nodes.earN.rotation.z = p.eN;
     nodes.earP.rotation.z = p.eP;
-    // eye: 1 = big open eyes, 0 = closed (sleeping, lid line curves down),
-    // -1 = happy closed (lid line curves up, like  ^ ^ )
+    // eye: 1 = open, 0 = closed (sleeping, lid line curves down),
+    // -1 = happy closed (lid line curves up).  The eyes are painted on the
+    // texture, so closing them means pulling a lid over them.
     const open = clamp(p.eye, 0, 1);
-    const lid = p.eye >= 0 ? -1 : clamp(-1 + 2 * -p.eye, -1, 1);
+    const sign = p.eye >= 0 ? -1 : clamp(-1 + 2 * -p.eye, -1, 1);
     for (const e of ['N', 'P']) {
-      nodes['eyeball' + e].scale.y = Math.max(open, 0.04);
-      nodes['eyeball' + e].visible = open > 0.05;
-      nodes['lid' + e].scale.y = (1 - open) * lid;
+      const sy = (1 - open) * sign; // negative = lid line curves down, positive = up
+      nodes['lid' + e].scale.y = Math.abs(sy) < 0.001 ? 0.001 : sy;
+      nodes['lid' + e].visible = 1 - open > 0.05;
     }
     nodes.tongue.scale.setScalar(Math.max(p.tongue, 0.001));
   }
@@ -291,20 +196,19 @@ export function createCat() {
 export function createBowl() {
   const group = new THREE.Group();
   const bowl = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.55, 0.36, 0.32, 40),
+    new THREE.CylinderGeometry(0.4, 0.27, 0.24, 40),
     new THREE.MeshStandardMaterial({ color: 0xc8d9e6, roughness: 0.5 })
   );
-  bowl.position.y = 0.16;
-  bowl.castShadow = true;
+  bowl.position.y = 0.12;
   group.add(bowl);
   const kibble = new THREE.Group();
   const kMat = new THREE.MeshStandardMaterial({ color: 0xc98b5a, roughness: 0.8 });
-  const kGeo = new THREE.SphereGeometry(0.075, 10, 8);
+  const kGeo = new THREE.SphereGeometry(0.055, 10, 8);
   for (let i = 0; i < 16; i++) {
     const a = Math.random() * TAU;
-    const r = Math.random() * 0.36;
+    const r = Math.random() * 0.26;
     const k = new THREE.Mesh(kGeo, kMat);
-    k.position.set(Math.cos(a) * r, 0.34 + Math.random() * 0.08, Math.sin(a) * r);
+    k.position.set(Math.cos(a) * r, 0.25 + Math.random() * 0.06, Math.sin(a) * r);
     k.scale.set(1, 0.8, 1);
     kibble.add(k);
   }
@@ -476,7 +380,6 @@ export class CatActor {
       }
       case 'sleep': {
         tp = this._mirror(getPose('sleep'), -dir);
-        tp.eye = 0; // eyes closed, lid line curves down  ︶
         yawT = dir * 1.1;
         lam = 6;
         break;
@@ -545,7 +448,6 @@ export class CatActor {
         tp.hp = 0.4 + Math.sin(t * 9) * 0.07;
         tp.FP_k = -1.6 + Math.sin(t * 9) * 0.15;
         tp.tongue = 0.5 + 0.5 * Math.sin(t * 9);
-        tp.eye = -1; // content, happy closed eyes while she licks her paw
         yawT = 0;
         break;
       }
@@ -562,7 +464,6 @@ export class CatActor {
       }
       case 'back': {
         tp = getPose('back');
-        tp.eye = -1; // happy eyes while she rolls on her back
         if (pr > 0.15 && pr < 0.9) {
           const w = 1 + (st.opt.boost ? 0.5 : 0);
           tp.FN_h += Math.sin(t * 7) * 0.35 * w;

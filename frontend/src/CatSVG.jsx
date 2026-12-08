@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { createCat, CatActor, clamp } from './catModel3D';
+import { loadCat, createCat, CatActor, clamp } from './catModel3D';
 
 /**
  * The 3D cat, as a drop-in replacement for the old cartoon CatSVG.
@@ -19,6 +19,17 @@ export default function CatSVG({ pupilRef, className = 'cat-svg' }) {
   const hostRef = useRef(null);
 
   useEffect(() => {
+    let disposed = false;
+    let teardown = null;
+    loadCat().then((assets) => {
+      if (!disposed) teardown = setup(assets);
+    });
+    return () => {
+      disposed = true;
+      if (teardown) teardown();
+    };
+
+    function setup(assets) {
     const host = hostRef.current;
     if (!host) return undefined;
 
@@ -46,8 +57,8 @@ export default function CatSVG({ pupilRef, className = 'cat-svg' }) {
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
-    camera.position.set(0, 1.95, 9.2);
-    camera.lookAt(0, 1.95, 0);
+    camera.position.set(0, 0.85, 6.6);
+    camera.lookAt(0, 0.85, 0);
     scene.add(new THREE.HemisphereLight(0xfff6f0, 0x567c8d, 1.5));
     const sun = new THREE.DirectionalLight(0xffffff, 2.2);
     sun.position.set(3, 9, 6);
@@ -56,7 +67,7 @@ export default function CatSVG({ pupilRef, className = 'cat-svg' }) {
     rim.position.set(-5, 4, -4);
     scene.add(rim);
 
-    const cat = createCat();
+    const cat = createCat(assets);
     scene.add(cat.root);
     const actor = new CatActor(cat, { ambient: true });
 
@@ -99,6 +110,7 @@ export default function CatSVG({ pupilRef, className = 'cat-svg' }) {
       if (renderer.domElement.parentNode === host) host.removeChild(renderer.domElement);
       if (pupilRef && typeof pupilRef === 'object') pupilRef.current = null;
     };
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

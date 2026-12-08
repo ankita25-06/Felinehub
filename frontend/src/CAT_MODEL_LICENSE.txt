@@ -1,0 +1,14 @@
+Cat model credits and license
+-----------------------------
+Original model: "Munchkin Cat" by Nyilonelycompany
+Source:  https://sketchfab.com/3d-models/munchkin-cat-58873374a64d482ca1ad7130c2f7e586
+License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 (CC BY-NC-SA 4.0)
+         https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+Changes made: the mesh was re-aligned and re-scaled, a skeleton was added with
+automatically computed skin weights, the baked blend-shape animation was removed,
+and the textures were compressed (catBody.jpg, catTail.webp).
+
+This adapted version (catMesh.bin, catRig.json, catBody.jpg, catTail.webp) is
+distributed under the same license, CC BY-NC-SA 4.0.  Because the license is
+NonCommercial, it may not be used on a commercial or monetised site.

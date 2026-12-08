@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { createCat, createBowl, CatActor, clamp } from './catModel3D';
+import { loadCat, createCat, createBowl, CatActor, clamp } from './catModel3D';
 import './PlayZone3D.css';
 
 const BALL_R = 24;
 const FLOOR_H = 18;
 const CAM_DIST = 10.5;
 const CAM_FOV = 32;
-const CAT_UNITS_TALL = 3.9;
+const CAT_UNITS_TALL = 2.0;
 const ZMAX = 1.0; // how far toward the camera she walks when she comes to say hi
 
 /**
@@ -52,6 +52,18 @@ export default function PlayZone() {
   };
 
   useEffect(() => {
+    let disposed = false;
+    let teardown = null;
+    // the cat mesh is a small binary file that loads once
+    loadCat().then((assets) => {
+      if (!disposed) teardown = setup(assets);
+    });
+    return () => {
+      disposed = true;
+      if (teardown) teardown();
+    };
+
+    function setup(assets) {
     const arena = arenaRef.current;
     const ball = ballRef.current;
     const host = hostRef.current;
@@ -89,7 +101,7 @@ export default function PlayZone() {
     rim.position.set(-5, 4, -4);
     scene.add(rim);
 
-    const cat = createCat();
+    const cat = createCat(assets);
     scene.add(cat.root);
     const actor = new CatActor(cat, { ambient: true });
     const bowl = createBowl();
@@ -371,7 +383,7 @@ export default function PlayZone() {
 
       /* ---- shadow, bowl, zzz, toy ---- */
       blob.position.set(wx, 0.01, wz);
-      blob.scale.setScalar(sc * 1.6);
+      blob.scale.setScalar(sc * 1.1);
       blob.material.opacity = 0.3 * (1 - Math.min(actor.air / 2.5, 0.7));
 
       let bowlS = 0;
@@ -381,8 +393,8 @@ export default function PlayZone() {
         bowl.kibble.scale.y = Math.max(0.05, 1 - (st.t / st.dur) * 0.95);
       }
       bowl.group.visible = bowlS > 0;
-      bowl.group.position.set(wx + s.dir * 2.35 * sc, 0, wz);
-      bowl.group.scale.setScalar(Math.max(bowlS * sc, 0.0001));
+      bowl.group.position.set(wx + s.dir * 1.95 * sc, 0, wz);
+      bowl.group.scale.setScalar(Math.max(bowlS * sc * 0.65, 0.0001));
 
       if (zzz) zzz.style.transform = `translate3d(${s.cx + catSize * 0.2}px, ${floor - catH * 0.55}px, 0)`;
       ball.style.transform = `translate3d(${s.bx - BALL_R}px, ${s.by - BALL_R}px, 0) rotate(${s.rot}deg)`;
@@ -404,6 +416,7 @@ export default function PlayZone() {
       if (renderer.domElement.parentNode === host) host.removeChild(renderer.domElement);
       apiRef.current = null;
     };
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -540,6 +553,11 @@ export default function PlayZone() {
           </ul>
         </div>
       )}
+      <p className="pz-credit">
+        Cat model: <a href="https://sketchfab.com/3d-models/munchkin-cat-58873374a64d482ca1ad7130c2f7e586" target="_blank" rel="noreferrer">“Munchkin Cat”</a>{' '}
+        by <a href="https://sketchfab.com/Nyilonelycompany" target="_blank" rel="noreferrer">Nyilonelycompany</a>,{' '}
+        <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 4.0</a>. Modified: rigged and animated.
+      </p>
     </section>
   );
 }
